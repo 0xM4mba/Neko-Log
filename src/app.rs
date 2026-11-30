@@ -13,10 +13,21 @@ use crate::log_entry::{LogLevel, LogEntry};
 use crate::log_source::{LogSourceManager, SourceKind};
 use crate::mascot::AnimeMascot;
 use crate::particles::ParticleSystem;
+use crate::task_manager::{TaskManager, TaskManagerTab};
 use crate::theme::{configure_egui_style, ThemeMode};
 use crate::updater::{restart_application, UpdateInfo, UpdateManager, UpdateStatus};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppMode {
+    Logs,
+    TaskManager,
+}
+
 pub struct NekoLogApp {
+    // Mode
+    pub mode: AppMode,
+    pub task_mgr: TaskManager,
+
     // Theme & Visuals
     theme_mode: ThemeMode,
     particles: ParticleSystem,
@@ -74,7 +85,15 @@ impl NekoLogApp {
         let initial_source = SourceKind::JournalAll;
         log_mgr.switch_source(initial_source, true);
 
+        let mut task_mgr = TaskManager::new();
+        task_mgr.telemetry.refresh();
+        task_mgr.refresh_processes();
+        task_mgr.apply_process_filter_and_sort();
+
         Self {
+            mode: AppMode::Logs,
+            task_mgr,
+
             theme_mode,
             particles: ParticleSystem::new(),
             mascot: AnimeMascot::new(),
@@ -233,8 +252,31 @@ impl eframe::App for NekoLogApp {
             self.recompute_filters();
         }
 
-        // Update mascot state
-        self.mascot.update(dt, self.error_count, self.warn_count, self.entries.len());
+        // Update mascot state and task manager
+        self.task_mgr.update(dt);
+
+        let (mascot_err, mascot_warn) = if self.mode == AppMode::TaskManager {
+            let cpu = self.task_mgr.telemetry.total_cpu_percent;
+            let mem_pct = (self.task_mgr.telemetry.mem_used as f32 / self.task_mgr.telemetry.mem_total as f32 * 100.0).clamp(0.0, 100.0);
+            let proc_count = self.task_mgr.processes.len();
+            let errs = if cpu > 85.0 || mem_pct > 90.0 { 1 } else { 0 };
+            let warns = if cpu > 65.0 || mem_pct > 75.0 { 1 } else { 0 };
+
+            self.mascot.update(dt, errs, warns, proc_count);
+            if self.mascot.speech_timer >= 7.8 {
+                if cpu > 85.0 {
+                    self.mascot.speech_text = format!("Hyaaa! CPU is at {:.1}%! Tasks are cooking nya~ (ノ°Д°）ノ", cpu);
+                } else if mem_pct > 85.0 {
+                    self.mascot.speech_text = format!("RAM usage is at {:.1}%! Don't let OOM killer wake up! ヽ(ﾟДﾟ)ﾉ", mem_pct);
+                } else {
+                    self.mascot.speech_text = format!("All {} processes running smoothly! CPU: {:.1}% | RAM: {:.1}% nya~ ✨", proc_count, cpu, mem_pct);
+                }
+            }
+            (errs, warns)
+        } else {
+            self.mascot.update(dt, self.error_count, self.warn_count, self.entries.len());
+            (self.error_count, self.warn_count)
+        };
 
         // Update auto-updater background tasks
         self.updater.update();
@@ -245,7 +287,7 @@ impl eframe::App for NekoLogApp {
         TopBottomPanel::top("top_header_panel")
             .frame(egui::Frame::none().fill(p.bg_panel).inner_margin(egui::Margin::symmetric(14.0, 8.0)))
             .show(ctx, |ui| {
-                // Row 1: Brand & Visual Theme Controls
+                // Row 1: Brand, Mode Switcher, and Theme/Updater Controls
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new("🌸 NEKO-LOG // ログニャン")
@@ -254,17 +296,49 @@ impl eframe::App for NekoLogApp {
                             .strong(),
                     );
 
+                    ui.add_space(8.0);
+
+                    // Mode Switcher Buttons
+                    let logs_active = self.mode == AppMode::Logs;
+                    let tm_active = self.mode == AppMode::TaskManager;
+
+                    let logs_btn = egui::Button::new(
+                        RichText::new("📜 Logs Viewer")
+                            .color(if logs_active { Color32::BLACK } else { p.text_primary })
+                            .font(FontId::proportional(12.0))
+                            .strong(),
+                    ).fill(if logs_active { p.accent_pink } else { p.bg_card });
+
+                    let tm_btn = egui::Button::new(
+                        RichText::new("⚡ Task Manager (TMOG)")
+                            .color(if tm_active { Color32::BLACK } else { p.text_primary })
+                            .font(FontId::proportional(12.0))
+                            .strong(),
+                    ).fill(if tm_active { p.accent_cyan } else { p.bg_card });
+
+                    if ui.add(logs_btn).clicked() {
+                        self.mode = AppMode::Logs;
+                    }
+                    if ui.add(tm_btn).clicked() {
+                        self.mode = AppMode::TaskManager;
+                    }
+
                     // Show subtitle only if width is sufficient to avoid crowding
-                    if ui.available_width() > 420.0 {
+                    if ui.available_width() > 390.0 {
+                        let sub = if self.mode == AppMode::Logs {
+                            "Linux System Log Inspector"
+                        } else {
+                            "TMOG Linux System & Process Monitor"
+                        };
                         ui.label(
-                            RichText::new("Linux System Log Inspector")
+                            RichText::new(sub)
                                 .font(FontId::proportional(11.5))
                                 .color(p.text_muted),
                         );
                     }
 
                     // Push theme, updater, and particle controls to the right if space allows
-                    let right_controls_width = 410.0;
+                    let right_controls_width = 390.0;
                     if ui.available_width() > right_controls_width {
                         ui.add_space(ui.available_width() - right_controls_width);
                     }
@@ -337,72 +411,125 @@ impl eframe::App for NekoLogApp {
 
                 ui.add_space(5.0);
 
-                // Row 2: Stream Controls & Export Actions (horizontal_wrapped prevents ANY collision/overlap on resize!)
+                // Row 2: Mode-Specific Actions (horizontal_wrapped prevents ANY collision/overlap on resize!)
                 ui.horizontal_wrapped(|ui| {
-                    // Animated Live Status Beacon
-                    let is_streaming = self.log_mgr.is_streaming;
-                    let pulse = ((self.total_time * 4.0).sin().abs()) as f32;
-                    let beacon_color = if is_streaming {
-                        Color32::from_rgb(
-                            (80.0 + 175.0 * pulse) as u8,
-                            250,
-                            (120.0 + 130.0 * pulse) as u8,
-                        )
+                    if self.mode == AppMode::Logs {
+                        // Animated Live Status Beacon
+                        let is_streaming = self.log_mgr.is_streaming;
+                        let pulse = ((self.total_time * 4.0).sin().abs()) as f32;
+                        let beacon_color = if is_streaming {
+                            Color32::from_rgb(
+                                (80.0 + 175.0 * pulse) as u8,
+                                250,
+                                (120.0 + 130.0 * pulse) as u8,
+                            )
+                        } else {
+                            Color32::from_rgb(255, 120, 120)
+                        };
+
+                        let status_badge = if is_streaming {
+                            "● LIVE STREAMING"
+                        } else {
+                            "■ PAUSED"
+                        };
+                        ui.label(
+                            RichText::new(status_badge)
+                                .font(FontId::proportional(11.5))
+                                .color(beacon_color)
+                                .strong(),
+                        );
+
+                        // Live Follow Toggle Button
+                        let follow_label = if self.log_mgr.is_streaming {
+                            "⏸ Pause Stream"
+                        } else {
+                            "▶ Follow Live"
+                        };
+                        if ui.button(follow_label).clicked() {
+                            let new_state = !self.log_mgr.is_streaming;
+                            let src = self.log_mgr.current_source.clone();
+                            self.log_mgr.switch_source(src, new_state);
+                        }
+
+                        // Refresh Button
+                        if ui.button("🔄 Reload").clicked() {
+                            let src = self.log_mgr.current_source.clone();
+                            let stream = self.log_mgr.is_streaming;
+                            self.entries.clear();
+                            self.error_count = 0;
+                            self.warn_count = 0;
+                            self.log_mgr.switch_source(src, stream);
+                        }
+
+                        // Clear Button
+                        if ui.button("🧹 Clear").clicked() {
+                            self.entries.clear();
+                            self.filtered_indices.clear();
+                            self.error_count = 0;
+                            self.warn_count = 0;
+                            self.selected_entry_idx = None;
+                        }
+
+                        ui.separator();
+
+                        // Export Options
+                        if ui.button("💾 Export JSON").clicked() {
+                            self.export_logs_json();
+                        }
+                        if ui.button("📄 Export TXT").clicked() {
+                            self.export_logs_text();
+                        }
                     } else {
-                        Color32::from_rgb(255, 120, 120)
-                    };
+                        // Task Manager Action & Quick Telemetry Ribbon
+                        let cpu = self.task_mgr.telemetry.total_cpu_percent;
+                        let mem_used_gib = self.task_mgr.telemetry.mem_used as f64 / 1024.0 / 1024.0 / 1024.0;
+                        let mem_tot_gib = self.task_mgr.telemetry.mem_total as f64 / 1024.0 / 1024.0 / 1024.0;
+                        let mem_pct = (self.task_mgr.telemetry.mem_used as f32 / self.task_mgr.telemetry.mem_total as f32 * 100.0).clamp(0.0, 100.0);
 
-                    let status_badge = if is_streaming {
-                        "● LIVE STREAMING"
-                    } else {
-                        "■ PAUSED"
-                    };
-                    ui.label(
-                        RichText::new(status_badge)
-                            .font(FontId::proportional(11.5))
-                            .color(beacon_color)
-                            .strong(),
-                    );
+                        ui.label(
+                            RichText::new("● TMOG ACTIVE")
+                                .font(FontId::proportional(11.5))
+                                .color(p.accent_green)
+                                .strong(),
+                        );
 
-                    // Live Follow Toggle Button
-                    let follow_label = if self.log_mgr.is_streaming {
-                        "⏸ Pause Stream"
-                    } else {
-                        "▶ Follow Live"
-                    };
-                    if ui.button(follow_label).clicked() {
-                        let new_state = !self.log_mgr.is_streaming;
-                        let src = self.log_mgr.current_source.clone();
-                        self.log_mgr.switch_source(src, new_state);
-                    }
+                        ui.separator();
 
-                    // Refresh Button
-                    if ui.button("🔄 Reload").clicked() {
-                        let src = self.log_mgr.current_source.clone();
-                        let stream = self.log_mgr.is_streaming;
-                        self.entries.clear();
-                        self.error_count = 0;
-                        self.warn_count = 0;
-                        self.log_mgr.switch_source(src, stream);
-                    }
+                        let cpu_color = if cpu > 80.0 { p.accent_red } else if cpu > 50.0 { p.accent_yellow } else { p.accent_cyan };
+                        ui.label(
+                            RichText::new(format!("🖥️ CPU: {:.1}%", cpu))
+                                .font(FontId::proportional(12.0))
+                                .color(cpu_color)
+                                .strong(),
+                        );
 
-                    // Clear Button
-                    if ui.button("🧹 Clear").clicked() {
-                        self.entries.clear();
-                        self.filtered_indices.clear();
-                        self.error_count = 0;
-                        self.warn_count = 0;
-                        self.selected_entry_idx = None;
-                    }
+                        ui.separator();
 
-                    ui.separator();
+                        ui.label(
+                            RichText::new(format!("🧠 RAM: {:.1} / {:.1} GiB ({:.0}%)", mem_used_gib, mem_tot_gib, mem_pct))
+                                .font(FontId::proportional(12.0))
+                                .color(p.accent_purple),
+                        );
 
-                    // Export Options
-                    if ui.button("💾 Export JSON").clicked() {
-                        self.export_logs_json();
-                    }
-                    if ui.button("📄 Export TXT").clicked() {
-                        self.export_logs_text();
+                        ui.separator();
+
+                        if ui.button("🔄 Refresh Stats").clicked() {
+                            self.task_mgr.telemetry.refresh();
+                            self.task_mgr.refresh_processes();
+                            self.task_mgr.apply_process_filter_and_sort();
+                        }
+
+                        if let Some(pid) = self.task_mgr.selected_pid {
+                            ui.separator();
+                            ui.colored_label(p.accent_pink, format!("Target PID: {}", pid));
+
+                            if ui.button("🛑 Terminate (SIGTERM)").clicked() {
+                                self.task_mgr.send_signal_to_process(pid, 15, "SIGTERM (15)");
+                            }
+                            if ui.button("🔥 Force Kill (SIGKILL)").clicked() {
+                                self.task_mgr.send_signal_to_process(pid, 9, "SIGKILL (9)");
+                            }
+                        }
                     }
                 });
             });
@@ -412,77 +539,147 @@ impl eframe::App for NekoLogApp {
             .frame(egui::Frame::none().fill(p.bg_panel).inner_margin(egui::Margin::symmetric(14.0, 6.0)))
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new(format!("📊 Total: {} lines", self.entries.len()))
-                            .font(FontId::proportional(12.0))
-                            .color(p.text_primary),
-                    );
-
-                    ui.separator();
-
-                    ui.label(
-                        RichText::new(format!("🔍 Showing: {} lines", self.filtered_indices.len()))
-                            .font(FontId::proportional(12.0))
-                            .color(p.accent_cyan),
-                    );
-
-                    ui.separator();
-
-                    ui.label(
-                        RichText::new(format!("🔥 Errors: {}", self.error_count))
-                            .font(FontId::proportional(12.0))
-                            .color(if self.error_count > 0 { p.accent_red } else { p.text_muted }),
-                    );
-
-                    ui.separator();
-
-                    ui.label(
-                        RichText::new(format!("⚡ Warnings: {}", self.warn_count))
-                            .font(FontId::proportional(12.0))
-                            .color(if self.warn_count > 0 { p.accent_yellow } else { p.text_muted }),
-                    );
-
-                    ui.separator();
-
-                    ui.label(
-                        RichText::new(format!("⚡ Rate: {:.1} lines/s", self.lines_per_second))
-                            .font(FontId::proportional(12.0))
-                            .color(p.accent_green),
-                    );
-
-                    // Toast Notification Banner
-                    if let Some((ref msg, _)) = self.notification {
-                        ui.separator();
+                    if self.mode == AppMode::Logs {
                         ui.label(
-                            RichText::new(msg)
+                            RichText::new(format!("📊 Total: {} lines", self.entries.len()))
                                 .font(FontId::proportional(12.0))
-                                .color(p.accent_pink)
-                                .strong(),
+                                .color(p.text_primary),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("🔍 Showing: {} lines", self.filtered_indices.len()))
+                                .font(FontId::proportional(12.0))
+                                .color(p.accent_cyan),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("🔥 Errors: {}", self.error_count))
+                                .font(FontId::proportional(12.0))
+                                .color(if self.error_count > 0 { p.accent_red } else { p.text_muted }),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("⚡ Warnings: {}", self.warn_count))
+                                .font(FontId::proportional(12.0))
+                                .color(if self.warn_count > 0 { p.accent_yellow } else { p.text_muted }),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("⚡ Rate: {:.1} lines/s", self.lines_per_second))
+                                .font(FontId::proportional(12.0))
+                                .color(p.accent_green),
+                        );
+
+                        // Toast Notification Banner
+                        if let Some((ref msg, _)) = self.notification {
+                            ui.separator();
+                            ui.label(
+                                RichText::new(msg)
+                                    .font(FontId::proportional(12.0))
+                                    .color(p.accent_pink)
+                                    .strong(),
+                            );
+                        }
+
+                        ui.separator();
+
+                        let kaomoji = if self.error_count > 0 {
+                            "(ノ°Д°）ノ [Critical Alert!]"
+                        } else if self.warn_count > 0 {
+                            "(；^ω^) [Checking Warnings]"
+                        } else {
+                            "(✿◠‿◠) [All Nominal Nya~]"
+                        };
+                        ui.label(
+                            RichText::new(kaomoji)
+                                .font(FontId::proportional(12.0))
+                                .color(p.accent_purple),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("Source: {}", self.log_mgr.current_source.display_name()))
+                                .font(FontId::proportional(11.5))
+                                .color(p.text_muted),
+                        );
+                    } else {
+                        // Task Manager Status Bar
+                        let cpu = self.task_mgr.telemetry.total_cpu_percent;
+                        let mem_used_gib = self.task_mgr.telemetry.mem_used as f64 / 1024.0 / 1024.0 / 1024.0;
+                        let mem_tot_gib = self.task_mgr.telemetry.mem_total as f64 / 1024.0 / 1024.0 / 1024.0;
+
+                        ui.label(
+                            RichText::new(format!("📊 Processes: {} total ({} shown)", self.task_mgr.processes.len(), self.task_mgr.filtered_processes.len()))
+                                .font(FontId::proportional(12.0))
+                                .color(p.text_primary),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("🖥️ CPU: {:.1}%", cpu))
+                                .font(FontId::proportional(12.0))
+                                .color(if cpu > 80.0 { p.accent_red } else if cpu > 50.0 { p.accent_yellow } else { p.accent_cyan }),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("🧠 RAM: {:.1} / {:.1} GiB", mem_used_gib, mem_tot_gib))
+                                .font(FontId::proportional(12.0))
+                                .color(p.accent_purple),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("🌐 Net: ↓ {:.1} KB/s  ↑ {:.1} KB/s", self.task_mgr.telemetry.net_rx_rate, self.task_mgr.telemetry.net_tx_rate))
+                                .font(FontId::proportional(12.0))
+                                .color(p.accent_green),
+                        );
+
+                        ui.separator();
+
+                        ui.label(
+                            RichText::new(format!("💾 Disk: R {:.1} KB/s  W {:.1} KB/s", self.task_mgr.telemetry.disk_read_rate, self.task_mgr.telemetry.disk_write_rate))
+                                .font(FontId::proportional(12.0))
+                                .color(p.accent_yellow),
+                        );
+
+                        if let Some((ref msg, _)) = self.task_mgr.status_message {
+                            ui.separator();
+                            ui.label(
+                                RichText::new(msg)
+                                    .font(FontId::proportional(12.0))
+                                    .color(p.accent_pink)
+                                    .strong(),
+                            );
+                        }
+
+                        ui.separator();
+
+                        let tm_kaomoji = if cpu > 85.0 {
+                            "ヽ(ﾟДﾟ)ﾉ [High CPU Load!]"
+                        } else if cpu > 60.0 {
+                            "(；^ω^) [Working Hard!]"
+                        } else {
+                            "(★ω★) [System Cool & Fluffy]"
+                        };
+                        ui.label(
+                            RichText::new(tm_kaomoji)
+                                .font(FontId::proportional(12.0))
+                                .color(p.accent_cyan),
                         );
                     }
-
-                    ui.separator();
-
-                    let kaomoji = if self.error_count > 0 {
-                        "(ノ°Д°）ノ [Critical Alert!]"
-                    } else if self.warn_count > 0 {
-                        "(；^ω^) [Checking Warnings]"
-                    } else {
-                        "(✿◠‿◠) [All Nominal Nya~]"
-                    };
-                    ui.label(
-                        RichText::new(kaomoji)
-                            .font(FontId::proportional(12.0))
-                            .color(p.accent_purple),
-                    );
-
-                    ui.separator();
-
-                    ui.label(
-                        RichText::new(format!("Source: {}", self.log_mgr.current_source.display_name()))
-                            .font(FontId::proportional(11.5))
-                            .color(p.text_muted),
-                    );
                 });
             });
 
@@ -493,12 +690,12 @@ impl eframe::App for NekoLogApp {
             .frame(egui::Frame::none().fill(p.bg_dark).inner_margin(egui::Margin::symmetric(12.0, 10.0)))
             .show(ctx, |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
-                    // A) Mascot Card Widget
+                    // A) Mascot Card Widget (common to both modes!)
                     self.mascot.render(
                         ui,
                         &p,
-                        self.error_count,
-                        self.warn_count,
+                        mascot_err,
+                        mascot_warn,
                         self.total_time,
                         dt,
                     );
@@ -506,117 +703,99 @@ impl eframe::App for NekoLogApp {
                     ui.add_space(10.0);
                     ui.separator();
 
-                    // B) Quick Level Filter Badges
-                    ui.label(
-                        RichText::new("🎀 LOG SEVERITY FILTERS")
-                            .font(FontId::proportional(12.5))
-                            .color(p.accent_purple)
-                            .strong(),
-                    );
+                    if self.mode == AppMode::Logs {
+                        // B) Quick Level Filter Badges
+                        ui.label(
+                            RichText::new("🎀 LOG SEVERITY FILTERS")
+                                .font(FontId::proportional(12.5))
+                                .color(p.accent_purple)
+                                .strong(),
+                        );
 
-                    ui.horizontal(|ui| {
-                        if ui.button("Select All").clicked() {
-                            for lvl in [
-                                LogLevel::Fatal, LogLevel::Critical, LogLevel::Error,
-                                LogLevel::Warn, LogLevel::Notice, LogLevel::Info,
-                                LogLevel::Debug, LogLevel::Trace, LogLevel::Unknown,
-                            ] {
-                                self.level_filters.insert(lvl);
-                            }
-                            self.recompute_filters();
-                        }
-                        if ui.button("🔥 Only Errors").clicked() {
-                            self.level_filters.clear();
-                            self.level_filters.insert(LogLevel::Error);
-                            self.level_filters.insert(LogLevel::Critical);
-                            self.level_filters.insert(LogLevel::Fatal);
-                            self.recompute_filters();
-                        }
-                        if ui.button("⚡ Warn+Error").clicked() {
-                            self.level_filters.clear();
-                            self.level_filters.insert(LogLevel::Warn);
-                            self.level_filters.insert(LogLevel::Error);
-                            self.level_filters.insert(LogLevel::Critical);
-                            self.level_filters.insert(LogLevel::Fatal);
-                            self.recompute_filters();
-                        }
-                    });
-
-                    ui.add_space(4.0);
-
-                    // Level checkboxes with kawaii anime badges
-                    let level_list = [
-                        (LogLevel::Error, "🔥 [ERROR / CRIT]", p.accent_red),
-                        (LogLevel::Warn, "⚡ [WARN / ALERT]", p.accent_yellow),
-                        (LogLevel::Notice, "✨ [NOTICE / START]", p.accent_green),
-                        (LogLevel::Info, "🌸 [INFO / NOMINAL]", p.accent_cyan),
-                        (LogLevel::Debug, "🐾 [DEBUG TRACE]", p.accent_purple),
-                    ];
-
-                    for (lvl, label, color) in level_list {
-                        let mut checked = self.level_filters.contains(&lvl);
                         ui.horizontal(|ui| {
-                            if ui.checkbox(&mut checked, RichText::new(label).color(color)).changed() {
-                                if checked {
+                            if ui.button("Select All").clicked() {
+                                for lvl in [
+                                    LogLevel::Fatal, LogLevel::Critical, LogLevel::Error,
+                                    LogLevel::Warn, LogLevel::Notice, LogLevel::Info,
+                                    LogLevel::Debug, LogLevel::Trace, LogLevel::Unknown,
+                                ] {
                                     self.level_filters.insert(lvl);
-                                    if lvl == LogLevel::Error {
-                                        self.level_filters.insert(LogLevel::Critical);
-                                        self.level_filters.insert(LogLevel::Fatal);
-                                    }
-                                } else {
-                                    self.level_filters.remove(&lvl);
-                                    if lvl == LogLevel::Error {
-                                        self.level_filters.remove(&LogLevel::Critical);
-                                        self.level_filters.remove(&LogLevel::Fatal);
-                                    }
                                 }
                                 self.recompute_filters();
                             }
+                            if ui.button("🔥 Only Errors").clicked() {
+                                self.level_filters.clear();
+                                self.level_filters.insert(LogLevel::Error);
+                                self.level_filters.insert(LogLevel::Critical);
+                                self.level_filters.insert(LogLevel::Fatal);
+                                self.recompute_filters();
+                            }
+                            if ui.button("⚡ Warn+Error").clicked() {
+                                self.level_filters.clear();
+                                self.level_filters.insert(LogLevel::Warn);
+                                self.level_filters.insert(LogLevel::Error);
+                                self.level_filters.insert(LogLevel::Critical);
+                                self.level_filters.insert(LogLevel::Fatal);
+                                self.recompute_filters();
+                            }
                         });
-                    }
 
-                    ui.add_space(10.0);
-                    ui.separator();
+                        ui.add_space(4.0);
 
-                    // C) Log Sources Tree
-                    ui.label(
-                        RichText::new("📁 LOG SOURCES")
-                            .font(FontId::proportional(12.5))
-                            .color(p.accent_purple)
-                            .strong(),
-                    );
-
-                    // Systemd Journal sources
-                    ui.collapsing("📜 Systemd Journal (journalctl)", |ui| {
-                        let sources = [
-                            (SourceKind::JournalAll, "📜 All System Logs"),
-                            (SourceKind::JournalErrors, "🔥 Errors Only (-p err)"),
-                            (SourceKind::JournalCurrentBoot, "🚀 Current Boot (-b)"),
-                            (SourceKind::JournalKernel, "🐧 Kernel Buffer (dmesg)"),
+                        // Level checkboxes with kawaii anime badges
+                        let level_list = [
+                            (LogLevel::Error, "🔥 [ERROR / CRIT]", p.accent_red),
+                            (LogLevel::Warn, "⚡ [WARN / ALERT]", p.accent_yellow),
+                            (LogLevel::Notice, "✨ [NOTICE / START]", p.accent_green),
+                            (LogLevel::Info, "🌸 [INFO / NOMINAL]", p.accent_cyan),
+                            (LogLevel::Debug, "🐾 [DEBUG TRACE]", p.accent_purple),
                         ];
 
-                        for (src, title) in sources {
-                            let is_active = self.log_mgr.current_source == src;
-                            if ui.selectable_label(is_active, title).clicked() && !is_active {
-                                self.entries.clear();
-                                self.error_count = 0;
-                                self.warn_count = 0;
-                                self.selected_entry_idx = None;
-                                self.log_mgr.switch_source(src, true);
-                            }
+                        for (lvl, label, color) in level_list {
+                            let mut checked = self.level_filters.contains(&lvl);
+                            ui.horizontal(|ui| {
+                                if ui.checkbox(&mut checked, RichText::new(label).color(color)).changed() {
+                                    if checked {
+                                        self.level_filters.insert(lvl);
+                                        if lvl == LogLevel::Error {
+                                            self.level_filters.insert(LogLevel::Critical);
+                                            self.level_filters.insert(LogLevel::Fatal);
+                                        }
+                                    } else {
+                                        self.level_filters.remove(&lvl);
+                                        if lvl == LogLevel::Error {
+                                            self.level_filters.remove(&LogLevel::Critical);
+                                            self.level_filters.remove(&LogLevel::Fatal);
+                                        }
+                                    }
+                                    self.recompute_filters();
+                                }
+                            });
                         }
-                    });
 
-                    // Discovered /var/log/ files
-                    ui.collapsing("📄 Linux Log Files (/var/log/)", |ui| {
-                        if self.discovered_logs.is_empty() {
-                            ui.colored_label(p.text_muted, "No standard /var/log readable without root");
-                        } else {
-                            for path in &self.discovered_logs {
-                                let src = SourceKind::SystemFile(path.clone());
+                        ui.add_space(10.0);
+                        ui.separator();
+
+                        // C) Log Sources Tree
+                        ui.label(
+                            RichText::new("📁 LOG SOURCES")
+                                .font(FontId::proportional(12.5))
+                                .color(p.accent_purple)
+                                .strong(),
+                        );
+
+                        // Systemd Journal sources
+                        ui.collapsing("📜 Systemd Journal (journalctl)", |ui| {
+                            let sources = [
+                                (SourceKind::JournalAll, "📜 All System Logs"),
+                                (SourceKind::JournalErrors, "🔥 Errors Only (-p err)"),
+                                (SourceKind::JournalCurrentBoot, "🚀 Current Boot (-b)"),
+                                (SourceKind::JournalKernel, "🐧 Kernel Buffer (dmesg)"),
+                            ];
+
+                            for (src, title) in sources {
                                 let is_active = self.log_mgr.current_source == src;
-                                let name = path.file_name().unwrap_or_default().to_string_lossy();
-                                if ui.selectable_label(is_active, format!("📄 {}", name)).clicked() && !is_active {
+                                if ui.selectable_label(is_active, title).clicked() && !is_active {
                                     self.entries.clear();
                                     self.error_count = 0;
                                     self.warn_count = 0;
@@ -624,71 +803,196 @@ impl eframe::App for NekoLogApp {
                                     self.log_mgr.switch_source(src, true);
                                 }
                             }
-                        }
-                    });
+                        });
 
-                    // Custom file button
-                    ui.horizontal(|ui| {
-                        if ui.button("📂 Open Custom Log File...").clicked() {
-                            self.file_dialog.open();
-                        }
-                    });
-
-                    // Anime Demo Logs (Always available for testing & fun!)
-                    let demo_src = SourceKind::AnimeDemo;
-                    let is_demo_active = self.log_mgr.current_source == demo_src;
-                    if ui.selectable_label(is_demo_active, "✨ NekoOS Kawaii Demo Logs").clicked() && !is_demo_active {
-                        self.entries.clear();
-                        self.error_count = 0;
-                        self.warn_count = 0;
-                        self.selected_entry_idx = None;
-                        self.log_mgr.switch_source(demo_src, true);
-                    }
-
-                    ui.add_space(10.0);
-                    ui.separator();
-
-                    // D) Service Filter (Top Services)
-                    ui.label(
-                        RichText::new("🍙 ACTIVE UNITS / SERVICES")
-                            .font(FontId::proportional(12.5))
-                            .color(p.accent_purple)
-                            .strong(),
-                    );
-
-                    if self.selected_service_filter.is_some() {
-                        if ui.button("✖ Clear Service Filter").clicked() {
-                            self.selected_service_filter = None;
-                            self.recompute_filters();
-                        }
-                    }
-
-                    // Extract unique services from recent entries
-                    let mut top_services: Vec<String> = self
-                        .entries
-                        .iter()
-                        .take(500)
-                        .map(|e| e.service.clone())
-                        .filter(|s| !s.is_empty())
-                        .collect();
-                    top_services.sort();
-                    top_services.dedup();
-
-                    for svc in top_services.iter().take(12) {
-                        let is_sel = self.selected_service_filter.as_ref() == Some(svc);
-                        if ui.selectable_label(is_sel, format!("🍙 {}", svc)).clicked() {
-                            if is_sel {
-                                self.selected_service_filter = None;
+                        // Discovered /var/log/ files
+                        ui.collapsing("📄 Linux Log Files (/var/log/)", |ui| {
+                            if self.discovered_logs.is_empty() {
+                                ui.colored_label(p.text_muted, "No standard /var/log readable without root");
                             } else {
-                                self.selected_service_filter = Some(svc.clone());
+                                for path in &self.discovered_logs {
+                                    let src = SourceKind::SystemFile(path.clone());
+                                    let is_active = self.log_mgr.current_source == src;
+                                    let name = path.file_name().unwrap_or_default().to_string_lossy();
+                                    if ui.selectable_label(is_active, format!("📄 {}", name)).clicked() && !is_active {
+                                        self.entries.clear();
+                                        self.error_count = 0;
+                                        self.warn_count = 0;
+                                        self.selected_entry_idx = None;
+                                        self.log_mgr.switch_source(src, true);
+                                    }
+                                }
                             }
-                            self.recompute_filters();
+                        });
+
+                        // Custom file button
+                        ui.horizontal(|ui| {
+                            if ui.button("📂 Open Custom Log File...").clicked() {
+                                self.file_dialog.open();
+                            }
+                        });
+
+                        // Anime Demo Logs (Always available for testing & fun!)
+                        let demo_src = SourceKind::AnimeDemo;
+                        let is_demo_active = self.log_mgr.current_source == demo_src;
+                        if ui.selectable_label(is_demo_active, "✨ NekoOS Kawaii Demo Logs").clicked() && !is_demo_active {
+                            self.entries.clear();
+                            self.error_count = 0;
+                            self.warn_count = 0;
+                            self.selected_entry_idx = None;
+                            self.log_mgr.switch_source(demo_src, true);
+                        }
+
+                        ui.add_space(10.0);
+                        ui.separator();
+
+                        // D) Service Filter (Top Services)
+                        ui.label(
+                            RichText::new("🍙 ACTIVE UNITS / SERVICES")
+                                .font(FontId::proportional(12.5))
+                                .color(p.accent_purple)
+                                .strong(),
+                        );
+
+                        if self.selected_service_filter.is_some() {
+                            if ui.button("✖ Clear Service Filter").clicked() {
+                                self.selected_service_filter = None;
+                                self.recompute_filters();
+                            }
+                        }
+
+                        // Extract unique services from recent entries
+                        let mut top_services: Vec<String> = self
+                            .entries
+                            .iter()
+                            .take(500)
+                            .map(|e| e.service.clone())
+                            .filter(|s| !s.is_empty())
+                            .collect();
+                        top_services.sort();
+                        top_services.dedup();
+
+                        for svc in top_services.iter().take(12) {
+                            let is_sel = self.selected_service_filter.as_ref() == Some(svc);
+                            if ui.selectable_label(is_sel, format!("🍙 {}", svc)).clicked() {
+                                if is_sel {
+                                    self.selected_service_filter = None;
+                                } else {
+                                    self.selected_service_filter = Some(svc.clone());
+                                }
+                                self.recompute_filters();
+                            }
+                        }
+                    } else {
+                        // Task Manager Navigation & Telemetry Widgets
+                        ui.label(
+                            RichText::new("⚡ TMOG NAVIGATION")
+                                .font(FontId::proportional(12.5))
+                                .color(p.accent_purple)
+                                .strong(),
+                        );
+
+                        let tabs = [
+                            (TaskManagerTab::Processes, "⚡ Active Processes"),
+                            (TaskManagerTab::Performance, "📈 Performance & Telemetry"),
+                            (TaskManagerTab::Disks, "💾 Storage & Disks"),
+                            (TaskManagerTab::SystemInfo, "ℹ️ Hardware & Specs"),
+                        ];
+
+                        for (tab, title) in tabs {
+                            let is_active = self.task_mgr.tab == tab;
+                            if ui.selectable_label(is_active, title).clicked() {
+                                self.task_mgr.tab = tab;
+                            }
+                        }
+
+                        ui.add_space(10.0);
+                        ui.separator();
+
+                        // Telemetry Quick Gauges
+                        ui.label(
+                            RichText::new("📊 SYSTEM GAUGES")
+                                .font(FontId::proportional(12.5))
+                                .color(p.accent_cyan)
+                                .strong(),
+                        );
+
+                        let cpu = self.task_mgr.telemetry.total_cpu_percent;
+                        ui.horizontal(|ui| {
+                            ui.label("CPU Total:");
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.colored_label(if cpu > 80.0 { p.accent_red } else if cpu > 50.0 { p.accent_yellow } else { p.accent_green }, format!("{:.1}%", cpu));
+                            });
+                        });
+                        ui.add(egui::ProgressBar::new(cpu / 100.0).fill(p.accent_cyan).desired_height(6.0));
+
+                        ui.add_space(6.0);
+
+                        let mem_pct = (self.task_mgr.telemetry.mem_used as f32 / self.task_mgr.telemetry.mem_total as f32).clamp(0.0, 1.0);
+                        ui.horizontal(|ui| {
+                            ui.label("Memory (RAM):");
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                ui.colored_label(p.accent_purple, format!("{:.1}%", mem_pct * 100.0));
+                            });
+                        });
+                        ui.add(egui::ProgressBar::new(mem_pct).fill(p.accent_purple).desired_height(6.0));
+
+                        ui.add_space(6.0);
+
+                        if self.task_mgr.telemetry.swap_total > 0 {
+                            let swap_pct = (self.task_mgr.telemetry.swap_used as f32 / self.task_mgr.telemetry.swap_total as f32).clamp(0.0, 1.0);
+                            ui.horizontal(|ui| {
+                                ui.label("Swap Space:");
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.colored_label(p.accent_yellow, format!("{:.1}%", swap_pct * 100.0));
+                                });
+                            });
+                            ui.add(egui::ProgressBar::new(swap_pct).fill(p.accent_yellow).desired_height(6.0));
+                        }
+
+                        ui.add_space(10.0);
+                        ui.separator();
+
+                        // Quick Process Filters
+                        ui.label(
+                            RichText::new("🍙 PROCESS QUICK FILTERS")
+                                .font(FontId::proportional(12.5))
+                                .color(p.accent_pink)
+                                .strong(),
+                        );
+
+                        if ui.button("🔥 Top CPU Consumers").clicked() {
+                            self.task_mgr.tab = TaskManagerTab::Processes;
+                            self.task_mgr.sort_by = crate::task_manager::ProcessSortBy::Cpu;
+                            self.task_mgr.sort_ascending = false;
+                            self.task_mgr.apply_process_filter_and_sort();
+                        }
+
+                        if ui.button("🧠 Top Memory Consumers").clicked() {
+                            self.task_mgr.tab = TaskManagerTab::Processes;
+                            self.task_mgr.sort_by = crate::task_manager::ProcessSortBy::Memory;
+                            self.task_mgr.sort_ascending = false;
+                            self.task_mgr.apply_process_filter_and_sort();
+                        }
+
+                        if ui.button("🧵 Most Threads").clicked() {
+                            self.task_mgr.tab = TaskManagerTab::Processes;
+                            self.task_mgr.sort_by = crate::task_manager::ProcessSortBy::Threads;
+                            self.task_mgr.sort_ascending = false;
+                            self.task_mgr.apply_process_filter_and_sort();
+                        }
+
+                        if !self.task_mgr.search_query.is_empty() {
+                            if ui.button("✖ Reset Search").clicked() {
+                                self.task_mgr.search_query.clear();
+                                self.task_mgr.apply_process_filter_and_sort();
+                            }
                         }
                     }
                 });
             });
 
-        // 4. MAIN LOG TABLE PANEL
+        // 4. MAIN CENTRAL PANEL (Logs Viewer or Task Manager)
         CentralPanel::default()
             .frame(egui::Frame::none().fill(p.bg_dark).inner_margin(egui::Margin::symmetric(14.0, 10.0)))
             .show(ctx, |ui| {
@@ -697,249 +1001,256 @@ impl eframe::App for NekoLogApp {
                 let painter = ui.painter_at(bg_rect);
                 self.particles.paint(&painter);
 
-                // Search & Control Bar (Wrapped to prevent overlap on window resize)
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(
-                        RichText::new("🔍 Search:")
-                            .font(FontId::proportional(13.0))
-                            .color(p.accent_pink)
-                            .strong(),
-                    );
-
-                    let search_resp = ui.add(
-                        TextEdit::singleline(&mut self.search_query)
-                            .hint_text("Filter keywords, IP, process, error messages...")
-                            .desired_width(220.0),
-                    );
-                    if search_resp.changed() {
-                        self.recompute_filters();
-                    }
-
-                    if ui.checkbox(&mut self.use_regex, ".* Regex").changed() {
-                        self.recompute_filters();
-                    }
-
-                    if !self.search_query.is_empty() {
-                        if ui.button("✖ Clear").clicked() {
-                            self.search_query.clear();
-                            self.recompute_filters();
-                        }
-
-                        let match_badge = format!("🌸 {} matched", self.filtered_indices.len());
-                        ui.label(
-                            RichText::new(match_badge)
-                                .font(FontId::proportional(12.0))
-                                .color(p.accent_green),
-                        );
-                    }
-
-                    ui.separator();
-                    ui.checkbox(&mut self.auto_scroll_to_bottom, "📌 Auto-Scroll Bottom");
-                });
-
-                ui.add_space(6.0);
-
-                // Table Header Row
-                ui.horizontal(|ui| {
-                    ui.colored_label(p.accent_purple, "  # Line  ");
-                    ui.colored_label(p.accent_pink, " Severity ");
-                    ui.colored_label(p.accent_cyan, " Timestamp ");
-                    ui.colored_label(p.accent_yellow, " Unit / Source ");
-                    ui.colored_label(p.text_primary, " Message ");
-                });
-
-                ui.separator();
-
-                // Virtualized Scroll Area for log lines
-                let row_height = 24.0;
-                let num_rows = self.filtered_indices.len();
-
-                let mut clicked_entry_idx: Option<usize> = None;
-
-                let scroll_area = ScrollArea::vertical()
-                    .auto_shrink([false; 2])
-                    .stick_to_bottom(self.auto_scroll_to_bottom);
-
-                scroll_area.show_rows(ui, row_height, num_rows, |ui, row_range| {
-                    for row_idx in row_range {
-                        let entry_idx = self.filtered_indices[row_idx];
-                        if let Some(entry) = self.entries.get(entry_idx) {
-                            let is_selected = self.selected_entry_idx == Some(entry_idx);
-                            let level_color = entry.level.color(&p);
-                            let bg_tint = if is_selected {
-                                Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 60)
-                            } else if matches!(entry.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal) {
-                                Color32::from_rgba_premultiplied(255, 60, 60, 28)
-                            } else if entry.level == LogLevel::Warn {
-                                Color32::from_rgba_premultiplied(255, 200, 60, 22)
-                            } else {
-                                Color32::TRANSPARENT
-                            };
-
-                            let (rect, row_resp) = ui.allocate_exact_size(
-                                vec2(ui.available_width(), row_height),
-                                egui::Sense::click(),
+                match self.mode {
+                    AppMode::Logs => {
+                        // Search & Control Bar (Wrapped to prevent overlap on window resize)
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(
+                                RichText::new("🔍 Search:")
+                                    .font(FontId::proportional(13.0))
+                                    .color(p.accent_pink)
+                                    .strong(),
                             );
 
-                            if row_resp.clicked() {
-                                clicked_entry_idx = Some(entry_idx);
+                            let search_resp = ui.add(
+                                TextEdit::singleline(&mut self.search_query)
+                                    .hint_text("Filter keywords, IP, process, error messages...")
+                                    .desired_width(220.0),
+                            );
+                            if search_resp.changed() {
+                                self.recompute_filters();
                             }
 
-                            let row_painter = ui.painter_at(rect);
-                            if bg_tint != Color32::TRANSPARENT {
-                                row_painter.rect_filled(rect, Rounding::same(4.0), bg_tint);
+                            if ui.checkbox(&mut self.use_regex, ".* Regex").changed() {
+                                self.recompute_filters();
                             }
 
-                            if is_selected {
-                                row_painter.rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.0_f32, p.accent_pink));
+                            if !self.search_query.is_empty() {
+                                if ui.button("✖ Clear").clicked() {
+                                    self.search_query.clear();
+                                    self.recompute_filters();
+                                }
+
+                                let match_badge = format!("🌸 {} matched", self.filtered_indices.len());
+                                ui.label(
+                                    RichText::new(match_badge)
+                                        .font(FontId::proportional(12.0))
+                                        .color(p.accent_green),
+                                );
                             }
 
-                            // Render row contents
-                            let y = rect.center().y;
-
-                            // 1. Line number
-                            let line_str = format!("{:>6}", entry.line_number);
-                            row_painter.text(
-                                Pos2::new(rect.left() + 6.0, y),
-                                egui::Align2::LEFT_CENTER,
-                                line_str,
-                                FontId::monospace(11.5),
-                                p.text_muted,
-                            );
-
-                            // 2. Anime Badge
-                            let badge = entry.level.anime_badge();
-                            row_painter.text(
-                                Pos2::new(rect.left() + 75.0, y),
-                                egui::Align2::LEFT_CENTER,
-                                badge,
-                                FontId::proportional(11.5),
-                                level_color,
-                            );
-
-                            // 3. Timestamp
-                            let ts_str = if entry.timestamp.len() > 19 {
-                                &entry.timestamp[..19]
-                            } else {
-                                &entry.timestamp
-                            };
-                            row_painter.text(
-                                Pos2::new(rect.left() + 170.0, y),
-                                egui::Align2::LEFT_CENTER,
-                                ts_str,
-                                FontId::monospace(11.0),
-                                p.accent_cyan,
-                            );
-
-                            // 4. Service / Unit
-                            let svc_str = if entry.service.len() > 18 {
-                                format!("{}...", &entry.service[..15])
-                            } else {
-                                entry.service.clone()
-                            };
-                            row_painter.text(
-                                Pos2::new(rect.left() + 310.0, y),
-                                egui::Align2::LEFT_CENTER,
-                                svc_str,
-                                FontId::proportional(11.5),
-                                p.accent_yellow,
-                            );
-
-                            // 5. Message
-                            let msg_clip_x = rect.left() + 450.0;
-                            let msg_str = if entry.message.len() > 140 {
-                                format!("{}...", &entry.message[..137])
-                            } else {
-                                entry.message.clone()
-                            };
-                            row_painter.text(
-                                Pos2::new(msg_clip_x, y),
-                                egui::Align2::LEFT_CENTER,
-                                msg_str,
-                                FontId::monospace(12.0),
-                                p.text_primary,
-                            );
-                        }
-                    }
-                });
-
-                if let Some(idx) = clicked_entry_idx {
-                    self.selected_entry_idx = Some(idx);
-                }
-
-                // 5. INSPECTOR DRAWER (When a log entry is selected)
-                if let Some(sel_idx) = self.selected_entry_idx {
-                    if let Some(entry) = self.entries.get(sel_idx) {
-                        ui.separator();
-                        ui.push_id("inspector_drawer", |ui| {
-                            egui::Frame::none()
-                                .fill(p.bg_card)
-                                .rounding(Rounding::same(8.0))
-                                .stroke(Stroke::new(1.0_f32, p.accent_pink))
-                                .inner_margin(egui::Margin::symmetric(12.0, 10.0))
-                                .show(ui, |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(
-                                            RichText::new("🔍 LOG ENTRY INSPECTOR")
-                                                .font(FontId::proportional(13.0))
-                                                .color(p.accent_pink)
-                                                .strong(),
-                                        );
-
-                                        let badge_str = format!("{}  Kaomoji: {}", entry.level.anime_badge(), entry.level.anime_kaomoji());
-                                        ui.colored_label(entry.level.color(&p), badge_str);
-
-                                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                            if ui.button("✖ Close Inspector").clicked() {
-                                                self.selected_entry_idx = None;
-                                            }
-
-                                            if ui.button("📋 Copy Raw").clicked() {
-                                                ui.output_mut(|o| o.copied_text = entry.raw.clone());
-                                                self.notification = Some(("🌸 Copied log line to clipboard! ✨".into(), 3.0));
-                                            }
-                                        });
-                                    });
-
-                                    ui.horizontal(|ui| {
-                                        ui.label(format!("Line: #{}", entry.line_number));
-                                        ui.separator();
-                                        ui.label(format!("Timestamp: {}", entry.timestamp));
-                                        ui.separator();
-                                        ui.label(format!("Unit/Service: {}", entry.service));
-                                    });
-
-                                    ui.add_space(4.0);
-
-                                    // Mascot advice / diagnostic speech
-                                    let anime_analysis = match entry.level {
-                                        LogLevel::Fatal | LogLevel::Critical => {
-                                            "💥 (ノ°Д°）ノ Neko-chan says: \"Eeeek! A critical crash or kernel panic occurred! Verify daemon dependencies and hardware memory immediately!\""
-                                        }
-                                        LogLevel::Error => {
-                                            "🔥 (ノ°Д°）ノ Neko-chan says: \"Senpai! This service failed or returned an error status! Check permissions, socket files, or configuration syntax.\""
-                                        }
-                                        LogLevel::Warn => {
-                                            "⚡ (；^ω^) Neko-chan says: \"Warning detected! It's not crashing yet, but keep an eye on resource consumption or deprecation warnings!\""
-                                        }
-                                        _ => {
-                                            "🌸 (✿◠‿◠) Neko-chan says: \"Standard operating message! Everything looks healthy and fluffy nya~\""
-                                        }
-                                    };
-                                    ui.colored_label(entry.level.color(&p), anime_analysis);
-
-                                    ui.add_space(4.0);
-
-                                    // Full message box
-                                    ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
-                                        ui.add(
-                                            TextEdit::multiline(&mut entry.raw.as_str())
-                                                .font(TextStyle::Monospace)
-                                                .desired_width(ui.available_width()),
-                                        );
-                                    });
-                                });
+                            ui.separator();
+                            ui.checkbox(&mut self.auto_scroll_to_bottom, "📌 Auto-Scroll Bottom");
                         });
+
+                        ui.add_space(6.0);
+
+                        // Table Header Row
+                        ui.horizontal(|ui| {
+                            ui.colored_label(p.accent_purple, "  # Line  ");
+                            ui.colored_label(p.accent_pink, " Severity ");
+                            ui.colored_label(p.accent_cyan, " Timestamp ");
+                            ui.colored_label(p.accent_yellow, " Unit / Source ");
+                            ui.colored_label(p.text_primary, " Message ");
+                        });
+
+                        ui.separator();
+
+                        // Virtualized Scroll Area for log lines
+                        let row_height = 24.0;
+                        let num_rows = self.filtered_indices.len();
+
+                        let mut clicked_entry_idx: Option<usize> = None;
+
+                        let scroll_area = ScrollArea::vertical()
+                            .auto_shrink([false; 2])
+                            .stick_to_bottom(self.auto_scroll_to_bottom);
+
+                        scroll_area.show_rows(ui, row_height, num_rows, |ui, row_range| {
+                            for row_idx in row_range {
+                                let entry_idx = self.filtered_indices[row_idx];
+                                if let Some(entry) = self.entries.get(entry_idx) {
+                                    let is_selected = self.selected_entry_idx == Some(entry_idx);
+                                    let level_color = entry.level.color(&p);
+                                    let bg_tint = if is_selected {
+                                        Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 60)
+                                    } else if matches!(entry.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal) {
+                                        Color32::from_rgba_premultiplied(255, 60, 60, 28)
+                                    } else if entry.level == LogLevel::Warn {
+                                        Color32::from_rgba_premultiplied(255, 200, 60, 22)
+                                    } else {
+                                        Color32::TRANSPARENT
+                                    };
+
+                                    let (rect, row_resp) = ui.allocate_exact_size(
+                                        vec2(ui.available_width(), row_height),
+                                        egui::Sense::click(),
+                                    );
+
+                                    if row_resp.clicked() {
+                                        clicked_entry_idx = Some(entry_idx);
+                                    }
+
+                                    let row_painter = ui.painter_at(rect);
+                                    if bg_tint != Color32::TRANSPARENT {
+                                        row_painter.rect_filled(rect, Rounding::same(4.0), bg_tint);
+                                    }
+
+                                    if is_selected {
+                                        row_painter.rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.0_f32, p.accent_pink));
+                                    }
+
+                                    // Render row contents
+                                    let y = rect.center().y;
+
+                                    // 1. Line number
+                                    let line_str = format!("{:>6}", entry.line_number);
+                                    row_painter.text(
+                                        Pos2::new(rect.left() + 6.0, y),
+                                        egui::Align2::LEFT_CENTER,
+                                        line_str,
+                                        FontId::monospace(11.5),
+                                        p.text_muted,
+                                    );
+
+                                    // 2. Anime Badge
+                                    let badge = entry.level.anime_badge();
+                                    row_painter.text(
+                                        Pos2::new(rect.left() + 75.0, y),
+                                        egui::Align2::LEFT_CENTER,
+                                        badge,
+                                        FontId::proportional(11.5),
+                                        level_color,
+                                    );
+
+                                    // 3. Timestamp
+                                    let ts_str = if entry.timestamp.len() > 19 {
+                                        &entry.timestamp[..19]
+                                    } else {
+                                        &entry.timestamp
+                                    };
+                                    row_painter.text(
+                                        Pos2::new(rect.left() + 170.0, y),
+                                        egui::Align2::LEFT_CENTER,
+                                        ts_str,
+                                        FontId::monospace(11.0),
+                                        p.accent_cyan,
+                                    );
+
+                                    // 4. Service / Unit
+                                    let svc_str = if entry.service.len() > 18 {
+                                        format!("{}...", &entry.service[..15])
+                                    } else {
+                                        entry.service.clone()
+                                    };
+                                    row_painter.text(
+                                        Pos2::new(rect.left() + 310.0, y),
+                                        egui::Align2::LEFT_CENTER,
+                                        svc_str,
+                                        FontId::proportional(11.5),
+                                        p.accent_yellow,
+                                    );
+
+                                    // 5. Message
+                                    let msg_clip_x = rect.left() + 450.0;
+                                    let msg_str = if entry.message.len() > 140 {
+                                        format!("{}...", &entry.message[..137])
+                                    } else {
+                                        entry.message.clone()
+                                    };
+                                    row_painter.text(
+                                        Pos2::new(msg_clip_x, y),
+                                        egui::Align2::LEFT_CENTER,
+                                        msg_str,
+                                        FontId::monospace(12.0),
+                                        p.text_primary,
+                                    );
+                                }
+                            }
+                        });
+
+                        if let Some(idx) = clicked_entry_idx {
+                            self.selected_entry_idx = Some(idx);
+                        }
+
+                        // 5. INSPECTOR DRAWER (When a log entry is selected)
+                        if let Some(sel_idx) = self.selected_entry_idx {
+                            if let Some(entry) = self.entries.get(sel_idx) {
+                                ui.separator();
+                                ui.push_id("inspector_drawer", |ui| {
+                                    egui::Frame::none()
+                                        .fill(p.bg_card)
+                                        .rounding(Rounding::same(8.0))
+                                        .stroke(Stroke::new(1.0_f32, p.accent_pink))
+                                        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    RichText::new("🔍 LOG ENTRY INSPECTOR")
+                                                        .font(FontId::proportional(13.0))
+                                                        .color(p.accent_pink)
+                                                        .strong(),
+                                                );
+
+                                                let badge_str = format!("{}  Kaomoji: {}", entry.level.anime_badge(), entry.level.anime_kaomoji());
+                                                ui.colored_label(entry.level.color(&p), badge_str);
+
+                                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                                    if ui.button("✖ Close Inspector").clicked() {
+                                                        self.selected_entry_idx = None;
+                                                    }
+
+                                                    if ui.button("📋 Copy Raw").clicked() {
+                                                        ui.output_mut(|o| o.copied_text = entry.raw.clone());
+                                                        self.notification = Some(("🌸 Copied log line to clipboard! ✨".into(), 3.0));
+                                                    }
+                                                });
+                                            });
+
+                                            ui.horizontal(|ui| {
+                                                ui.label(format!("Line: #{}", entry.line_number));
+                                                ui.separator();
+                                                ui.label(format!("Timestamp: {}", entry.timestamp));
+                                                ui.separator();
+                                                ui.label(format!("Unit/Service: {}", entry.service));
+                                            });
+
+                                            ui.add_space(4.0);
+
+                                            // Mascot advice / diagnostic speech
+                                            let anime_analysis = match entry.level {
+                                                LogLevel::Fatal | LogLevel::Critical => {
+                                                    "💥 (ノ°Д°）ノ Neko-chan says: \"Eeeek! A critical crash or kernel panic occurred! Verify daemon dependencies and hardware memory immediately!\""
+                                                }
+                                                LogLevel::Error => {
+                                                    "🔥 (ノ°Д°）ノ Neko-chan says: \"Senpai! This service failed or returned an error status! Check permissions, socket files, or configuration syntax.\""
+                                                }
+                                                LogLevel::Warn => {
+                                                    "⚡ (；^ω^) Neko-chan says: \"Warning detected! It's not crashing yet, but keep an eye on resource consumption or deprecation warnings!\""
+                                                }
+                                                _ => {
+                                                    "🌸 (✿◠‿◠) Neko-chan says: \"Standard operating message! Everything looks healthy and fluffy nya~\""
+                                                }
+                                            };
+                                            ui.colored_label(entry.level.color(&p), anime_analysis);
+
+                                            ui.add_space(4.0);
+
+                                            // Full message box
+                                            ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
+                                                ui.add(
+                                                    TextEdit::multiline(&mut entry.raw.as_str())
+                                                        .font(TextStyle::Monospace)
+                                                        .desired_width(ui.available_width()),
+                                                );
+                                            });
+                                        });
+                                });
+                            }
+                        }
+                    }
+                    AppMode::TaskManager => {
+                        self.task_mgr.render(ui, &p, self.total_time);
                     }
                 }
             });

@@ -1911,6 +1911,7 @@ dependencies = [
  "chrono",
  "eframe",
  "egui",
+ "libc",
  "regex",
  "serde",
  "serde_json",
