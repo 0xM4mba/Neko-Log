@@ -1,12 +1,12 @@
 [Desktop Entry]
 Name=NekoLog (ログニャン)
-GenericName=Anime Linux Log Viewer
-Comment=Kawaii & Fun Linux Log Viewer with animated mascot and effects
+GenericName=Anime Linux Log Viewer & TMOG Task Manager
+Comment=Kawaii & Fun Linux Log Viewer and TMOG System Task Manager
 Exec=nekolog
 Icon=nekolog
 Terminal=false
 Type=Application
-Categories=System;Monitor;
-Keywords=log;logs;viewer;journalctl;syslog;anime;neko;
+Categories=System;Monitor;Utility;
+Keywords=log;logs;viewer;journalctl;syslog;taskmanager;process;monitor;cpu;anime;neko;
 StartupNotify=true
 StartupWMClass=nekolog

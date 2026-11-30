@@ -531,6 +531,22 @@ impl eframe::App for NekoLogApp {
                             }
                         }
                     }
+
+                    ui.separator();
+
+                    // Desktop Application Menu integration button
+                    let is_menu = crate::updater::is_installed_in_menu();
+                    let menu_btn_text = if is_menu {
+                        "📌 In App Menu ✓"
+                    } else {
+                        "📌 Add to App Menu"
+                    };
+                    if ui.button(menu_btn_text).on_hover_text("Install or update NekoLog shortcut in your Linux Application Launcher menu").clicked() {
+                        match crate::updater::install_to_desktop_menu() {
+                            Ok(msg) => self.notification = Some((msg, 5.0)),
+                            Err(e) => self.notification = Some((format!("⚠️ {}", e), 5.0)),
+                        }
+                    }
                 });
             });
 
@@ -1392,6 +1408,7 @@ impl eframe::App for NekoLogApp {
                                 );
                                 ui.add_space(6.0);
                                 ui.label("The new version has been installed to your file system.");
+                                ui.label("Your Desktop Application Menu entry has been updated automatically.");
                                 ui.label("Restart NekoLog to apply the update immediately.");
                                 ui.add_space(15.0);
 

@@ -4,7 +4,8 @@ set -e
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$DIR"
 
-echo "🌸 Packaging neko-log-v1.AppImage..."
+VERSION=$(grep '^version = ' Cargo.toml | head -n1 | cut -d '"' -f2)
+echo "🌸 Packaging neko-log-v${VERSION}.AppImage..."
 
 # 1. Ensure release binary is compiled
 if [ ! -f "target/release/nekolog" ]; then
@@ -59,7 +60,10 @@ fi
 APPIMAGETOOL="$TOOLS_DIR/appimagetool-extracted/AppRun"
 RUNTIME_FILE="$TOOLS_DIR/runtime-x86_64"
 
-ARCH=x86_64 "$APPIMAGETOOL" --runtime-file "$RUNTIME_FILE" "$APPDIR" "$DIR/neko-log-v1.AppImage"
+ARCH=x86_64 "$APPIMAGETOOL" --runtime-file "$RUNTIME_FILE" "$APPDIR" "$DIR/neko-log-v${VERSION}.AppImage"
+cp "$DIR/neko-log-v${VERSION}.AppImage" "$DIR/neko-log-v1.AppImage"
+chmod +x "$DIR"/neko-log*.AppImage
 
-echo "✨ Successfully generated: $DIR/neko-log-v1.AppImage"
-chmod +x "$DIR/neko-log-v1.AppImage"
+echo "✨ Successfully generated:"
+echo "   - $DIR/neko-log-v${VERSION}.AppImage"
+echo "   - $DIR/neko-log-v1.AppImage"

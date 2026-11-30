@@ -1,26 +1,64 @@
 #!/usr/bin/env bash
 set -e
 
-echo "🌸 Installing NekoLog (ログニャン) - Anime Linux Log Viewer..."
-
-BIN_SRC="$(dirname "$0")/target/release/nekolog"
-if [ ! -f "$BIN_SRC" ]; then
-    echo "⚠️  Release binary not found. Building with cargo..."
-    cargo build --release
-fi
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+echo "🌸 Installing / Updating NekoLog (ログニャン) - Anime Linux Log Viewer & Task Manager..."
 
 TARGET_BIN_DIR="$HOME/.local/bin"
 TARGET_APP_DIR="$HOME/.local/share/applications"
+TARGET_ICON_DIR="$HOME/.local/share/icons/hicolor/256x256/apps"
+TARGET_PIXMAP_DIR="$HOME/.local/share/pixmaps"
 
 mkdir -p "$TARGET_BIN_DIR"
 mkdir -p "$TARGET_APP_DIR"
+mkdir -p "$TARGET_ICON_DIR"
+mkdir -p "$TARGET_PIXMAP_DIR"
 
-cp "$BIN_SRC" "$TARGET_BIN_DIR/nekolog"
+# 1. Detect best executable source: AppImage or release binary
+if [ -f "$DIR/neko-log-v1.AppImage" ]; then
+    echo "📦 Installing from AppImage..."
+    cp "$DIR/neko-log-v1.AppImage" "$TARGET_BIN_DIR/nekolog"
+elif [ -f "$DIR/target/release/nekolog" ]; then
+    echo "📦 Installing from release binary..."
+    cp "$DIR/target/release/nekolog" "$TARGET_BIN_DIR/nekolog"
+else
+    echo "🔨 Building release binary..."
+    cargo build --release
+    cp "$DIR/target/release/nekolog" "$TARGET_BIN_DIR/nekolog"
+fi
+
 chmod +x "$TARGET_BIN_DIR/nekolog"
 
-sed "s|Exec=nekolog|Exec=$TARGET_BIN_DIR/nekolog|g" "$(dirname "$0")/nekolog.desktop" > "$TARGET_APP_DIR/nekolog.desktop"
+# 2. Copy desktop icon
+if [ -f "$DIR/nekolog.png" ]; then
+    cp "$DIR/nekolog.png" "$TARGET_ICON_DIR/nekolog.png"
+    cp "$DIR/nekolog.png" "$TARGET_PIXMAP_DIR/nekolog.png" 2>/dev/null || true
+fi
 
-echo "✨ NekoLog installed successfully!"
-echo "📍 Binary: $TARGET_BIN_DIR/nekolog"
+# 3. Write Desktop Entry with absolute Exec path
+cat << EOF > "$TARGET_APP_DIR/nekolog.desktop"
+[Desktop Entry]
+Name=NekoLog (ログニャン)
+GenericName=Anime Linux Log Viewer & TMOG Task Manager
+Comment=Kawaii & Fun Linux Log Viewer and TMOG System Task Manager
+Exec=$TARGET_BIN_DIR/nekolog
+Icon=nekolog
+Terminal=false
+Type=Application
+Categories=System;Monitor;Utility;
+Keywords=log;logs;viewer;journalctl;syslog;taskmanager;process;monitor;cpu;anime;neko;
+StartupNotify=true
+StartupWMClass=nekolog
+EOF
+
+chmod +x "$TARGET_APP_DIR/nekolog.desktop"
+
+# 4. Refresh desktop database
+if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database "$TARGET_APP_DIR" 2>/dev/null || true
+fi
+
+echo "✨ NekoLog installed/updated successfully!"
+echo "📍 Installed Executable: $TARGET_BIN_DIR/nekolog"
 echo "🖥️  Desktop Entry: $TARGET_APP_DIR/nekolog.desktop"
-echo "🌸 Run 'nekolog' from terminal or launch it from your desktop application menu!"
+echo "🌸 NekoLog is now available in your Application Menu!"

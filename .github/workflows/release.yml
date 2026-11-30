@@ -55,14 +55,23 @@ jobs:
           EOF
           chmod +x "$APPDIR/AppRun"
 
-          ARCH=x86_64 ./squashfs-root/AppRun --runtime-file /tmp/runtime-x86_64 "$APPDIR" "neko-log-v1.AppImage"
-          chmod +x neko-log-v1.AppImage
+          TAG_NAME="${{ github.ref_name }}"
+          if [ -z "$TAG_NAME" ]; then
+            TAG_NAME="v1.1.1"
+          fi
+
+          echo "Packaging neko-log-${TAG_NAME}.AppImage..."
+          ARCH=x86_64 ./squashfs-root/AppRun --runtime-file /tmp/runtime-x86_64 "$APPDIR" "neko-log-${TAG_NAME}.AppImage"
+          cp "neko-log-${TAG_NAME}.AppImage" "neko-log-v1.AppImage"
+          chmod +x neko-log*.AppImage
 
       - name: Create GitHub Release and Upload AppImage
         uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/')
         with:
-          files: neko-log-v1.AppImage
+          files: |
+            neko-log-${{ github.ref_name }}.AppImage
+            neko-log-v1.AppImage
           name: Release ${{ github.ref_name }}
           body: |
             🌸 **NekoLog (ログニャン) - Anime Linux Log Viewer & TMOG Task Manager**
@@ -87,14 +96,18 @@ jobs:
               - Neko-chan now reacts dynamically to CPU and memory spikes with alerts, sweat drops, and diagnostic speech bubbles!
             - 🚀 **Auto-Update Engine**:
               - Seamless in-app one-click update detection and self-replacement for existing users.
+            - 📌 **One-Click Desktop Integration**:
+              - Built-in button to install or update NekoLog directly into your system's Application Launcher menu.
             
             ### 🚀 Download & Run:
-            1. Download `neko-log-v1.AppImage` below.
+            1. Download `neko-log-${{ github.ref_name }}.AppImage` below.
             2. Make it executable:
                ```bash
-               chmod +x neko-log-v1.AppImage
-               ./neko-log-v1.AppImage
+               chmod +x neko-log-${{ github.ref_name }}.AppImage
+               ./neko-log-${{ github.ref_name }}.AppImage
                ```
-            Runs on any Linux distribution (Ubuntu, Debian, Fedora, Arch, openSUSE, Mint, etc.)! ✨
+            3. Click **"📌 Add to App Menu"** inside the app to pin it to your desktop launcher! ✨
+            
+            Runs on any Linux distribution (Ubuntu, Debian, Fedora, Arch, openSUSE, Mint, etc.)!
           draft: false
           prerelease: false

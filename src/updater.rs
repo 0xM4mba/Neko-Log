@@ -198,8 +198,13 @@ fn check_github_release(current_ver: &str) -> Result<Option<UpdateInfo>, String>
                 if let Some(asset_name) = asset.get("name").and_then(|n| n.as_str()) {
                     if asset_name.ends_with(".AppImage") || asset_name.ends_with(".appimage") {
                         if let Some(url) = asset.get("browser_download_url").and_then(|u| u.as_str()) {
-                            download_url = Some(url.to_string());
-                            break;
+                            // Prefer version-tagged AppImage (e.g. neko-log-v1.1.1.AppImage) if available
+                            if asset_name.contains(&remote_ver) {
+                                download_url = Some(url.to_string());
+                                break;
+                            } else if download_url.is_none() {
+                                download_url = Some(url.to_string());
+                            }
                         }
                     }
                 }
@@ -281,6 +286,11 @@ fn download_and_install(download_url: &str, progress_tx: Sender<f32>) -> Result<
     fs::rename(&temp_target, &target_path)
         .map_err(|e| format!("Failed to apply update (permission error?): {}", e))?;
 
+    // 5. If user has NekoLog in their desktop application menu, refresh desktop integration!
+    if is_installed_in_menu() {
+        let _ = install_to_desktop_menu();
+    }
+
     let _ = progress_tx.send(1.0);
 
     Ok(target_path)
@@ -289,6 +299,86 @@ fn download_and_install(download_url: &str, progress_tx: Sender<f32>) -> Result<
 pub fn restart_application(path: &Path) {
     let _ = Command::new(path).spawn();
     std::process::exit(0);
+}
+
+pub fn is_installed_in_menu() -> bool {
+    if let Ok(home) = std::env::var("HOME") {
+        PathBuf::from(home).join(".local/share/applications/nekolog.desktop").exists()
+    } else {
+        false
+    }
+}
+
+pub fn install_to_desktop_menu() -> Result<String, String> {
+    let home = std::env::var("HOME").map_err(|_| "Could not find HOME environment variable".to_string())?;
+    let home_path = PathBuf::from(home);
+
+    let bin_dir = home_path.join(".local/bin");
+    let app_dir = home_path.join(".local/share/applications");
+    let icon_dir = home_path.join(".local/share/icons/hicolor/256x256/apps");
+    let pixmaps_dir = home_path.join(".local/share/pixmaps");
+
+    let _ = fs::create_dir_all(&bin_dir);
+    let _ = fs::create_dir_all(&app_dir);
+    let _ = fs::create_dir_all(&icon_dir);
+    let _ = fs::create_dir_all(&pixmaps_dir);
+
+    // Identify current executable or AppImage
+    let current_exe = if let Ok(appimage) = std::env::var("APPIMAGE") {
+        PathBuf::from(appimage)
+    } else {
+        std::env::current_exe().map_err(|e| format!("Could not get current exe: {}", e))?
+    };
+
+    let target_bin = bin_dir.join("nekolog");
+    if current_exe != target_bin {
+        fs::copy(&current_exe, &target_bin).map_err(|e| format!("Failed to copy executable to ~/.local/bin/nekolog: {}", e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = fs::metadata(&target_bin) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o755);
+                let _ = fs::set_permissions(&target_bin, perms);
+            }
+        }
+    }
+
+    // Install icon
+    let icon_dest = icon_dir.join("nekolog.png");
+    let pixmap_dest = pixmaps_dir.join("nekolog.png");
+    for candidate in &["nekolog.png", "AppDir/nekolog.png", "/usr/share/pixmaps/nekolog.png"] {
+        let p = Path::new(candidate);
+        if p.exists() {
+            let _ = fs::copy(p, &icon_dest);
+            let _ = fs::copy(p, &pixmap_dest);
+            break;
+        }
+    }
+
+    // Write desktop entry
+    let desktop_content = format!(
+r#"[Desktop Entry]
+Name=NekoLog (ログニャン)
+GenericName=Anime Linux Log Viewer & TMOG Task Manager
+Comment=Kawaii & Fun Linux Log Viewer and TMOG System Task Manager
+Exec={}
+Icon=nekolog
+Terminal=false
+Type=Application
+Categories=System;Monitor;Utility;
+Keywords=log;logs;viewer;journalctl;syslog;taskmanager;process;monitor;cpu;anime;neko;
+StartupNotify=true
+StartupWMClass=nekolog
+"#, target_bin.display());
+
+    let desktop_path = app_dir.join("nekolog.desktop");
+    fs::write(&desktop_path, desktop_content).map_err(|e| format!("Failed to write desktop entry: {}", e))?;
+
+    // Refresh system desktop database
+    let _ = Command::new("update-desktop-database").arg(&app_dir).status();
+
+    Ok("🌸 Successfully installed/updated NekoLog in your Desktop Application Menu! ✨".into())
 }
 
 #[cfg(test)]
