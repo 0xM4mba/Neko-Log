@@ -65,7 +65,28 @@ jobs:
           files: neko-log-v1.AppImage
           name: Release ${{ github.ref_name }}
           body: |
-            🌸 **NekoLog (ログニャン) - Anime Linux Log Viewer**
+            🌸 **NekoLog (ログニャン) - Anime Linux Log Viewer & TMOG Task Manager**
+            
+            ### ✨ What's New in ${{ github.ref_name }}:
+            - ⚡ **Full TMOG Task Manager Mode**: Complete system process manager inspired by Dave Plummer's Task Manager OG!
+              - Process table with real-time tracking of CPU %, Memory (RSS), PID, User, and Threads.
+              - Sortable columns and instant search by name, PID, user, or cmdline arguments.
+              - One-click process actions: `🛑 Terminate (SIGTERM)`, `🔥 Force Kill (SIGKILL)`, `⏸ Pause (SIGSTOP)`, and `▶ Resume (SIGCONT)`.
+              - Cute anime process state badges: `🌸 RUN`, `💤 SLEEP`, `⚡ D-WAIT`, `💀 ZOMBIE`, `⛔ STOP`.
+            - 📈 **60-Second Real-Time Telemetry Sparkline Graphs**:
+              - Rolling graphs with gradient area fills for CPU utilization, RAM usage curve, Network RX/TX, and Disk Read/Write throughput.
+              - Per-core logical processor utilization gauge bars (scales to 64+ cores).
+              - Quick glance hardware cards for CPU load, RAM breakdown, active swap, and load averages.
+            - 💾 **Storage Volumes & Disks**:
+              - Mounted partition monitoring (`ext4`, `btrfs`, `xfs`, `zfs`, `vfat`, etc.) with used/free capacity bars.
+            - ℹ️ **Hardware & System Specs**:
+              - Displays Linux OS release, kernel version, CPU model, total RAM, swap, and uptime.
+            - 🎀 **Dual-Mode Header Switcher**:
+              - Effortlessly toggle between `[📜 Logs Viewer]` and `[⚡ Task Manager (TMOG)]`.
+            - 🐾 **Dynamic Mascot Reactions**:
+              - Neko-chan now reacts dynamically to CPU and memory spikes with alerts, sweat drops, and diagnostic speech bubbles!
+            - 🚀 **Auto-Update Engine**:
+              - Seamless in-app one-click update detection and self-replacement for existing users.
             
             ### 🚀 Download & Run:
             1. Download `neko-log-v1.AppImage` below.
