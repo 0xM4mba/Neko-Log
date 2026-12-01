@@ -360,8 +360,8 @@ pub fn install_to_desktop_menu() -> Result<String, String> {
     let desktop_content = format!(
 r#"[Desktop Entry]
 Name=NekoLog (ログニャン)
-GenericName=Anime Linux Log Viewer & TMOG Task Manager
-Comment=Kawaii & Fun Linux Log Viewer and TMOG System Task Manager
+GenericName=Anime Linux Log Viewer & Neko Manager
+Comment=Kawaii & Fun Linux Log Viewer and Neko Manager System Monitor
 Exec={}
 Icon=nekolog
 Terminal=false

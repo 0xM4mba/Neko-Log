@@ -19,7 +19,7 @@ fn main() -> eframe::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_app_id("nekolog")
-            .with_title("🌸 NekoLog // ログニャン - Anime Linux Log Viewer & TMOG Task Manager")
+            .with_title("🌸 NekoLog // ログニャン - Anime Linux Log Viewer & Neko Manager")
             .with_inner_size(Vec2::new(1220.0, 780.0))
             .with_min_inner_size(Vec2::new(720.0, 460.0))
             .with_icon(icon),

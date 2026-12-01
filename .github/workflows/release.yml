@@ -57,7 +57,7 @@ jobs:
 
           TAG_NAME="${{ github.ref_name }}"
           if [ -z "$TAG_NAME" ]; then
-            TAG_NAME="v1.1.1"
+            TAG_NAME="v1.2.0"
           fi
 
           echo "Packaging neko-log-${TAG_NAME}.AppImage..."
@@ -74,30 +74,22 @@ jobs:
             neko-log-v1.AppImage
           name: Release ${{ github.ref_name }}
           body: |
-            🌸 **NekoLog (ログニャン) - Anime Linux Log Viewer & TMOG Task Manager**
+            🌸 **NekoLog (ログニャン) - Anime Linux Log Viewer & Neko Manager**
             
             ### ✨ What's New in ${{ github.ref_name }}:
-            - ⚡ **Full TMOG Task Manager Mode**: Complete system process manager inspired by Dave Plummer's Task Manager OG!
-              - Process table with real-time tracking of CPU %, Memory (RSS), PID, User, and Threads.
-              - Sortable columns and instant search by name, PID, user, or cmdline arguments.
-              - One-click process actions: `🛑 Terminate (SIGTERM)`, `🔥 Force Kill (SIGKILL)`, `⏸ Pause (SIGSTOP)`, and `▶ Resume (SIGCONT)`.
-              - Cute anime process state badges: `🌸 RUN`, `💤 SLEEP`, `⚡ D-WAIT`, `💀 ZOMBIE`, `⛔ STOP`.
+            - ⚡ **Renamed to Neko Manager**: Clean unified Neko-themed System & Process Manager!
+              - Active Processes table with real-time CPU %, Memory (RSS), PID, User, and Threads.
+              - Sortable columns, instant search, and one-click process actions (`SIGTERM`, `SIGKILL`, `SIGSTOP`, `SIGCONT`).
+            - 🖥️ **Complete CPU, GPU & Full Hardware Specs**:
+              - **CPU**: Processor model, vendor, architecture, physical cores & logical threads, live & boost max clock speeds, cache, virtualization (VT-x / AMD-V), ISA extensions, and package temp.
+              - **GPU**: Multi-GPU detection (NVIDIA, AMD, Intel, VM) with model, vendor, PCI slot, driver/version, VRAM usage/total/free, GPU load %, temperature, and core clock.
+              - **Full Hardware Suite**: Motherboard & BIOS/UEFI info, RAM/Swap architecture, NVMe/SSD/HDD drives, Network interfaces (Wi-Fi/Ethernet, speed, MAC, RX/TX), Battery health & power draw, ALSA audio devices, and live thermal `/sys/class/hwmon` sensors.
+            - 🔠 **Adjustable Text Size**:
+              - Added `[A-]`, `[100%]`, `[A+]` buttons in the top bar (plus `Ctrl + +`, `Ctrl + -`, `Ctrl + 0`) to scale UI text size cleanly across the entire app!
             - 📈 **60-Second Real-Time Telemetry Sparkline Graphs**:
-              - Rolling graphs with gradient area fills for CPU utilization, RAM usage curve, Network RX/TX, and Disk Read/Write throughput.
-              - Per-core logical processor utilization gauge bars (scales to 64+ cores).
-              - Quick glance hardware cards for CPU load, RAM breakdown, active swap, and load averages.
-            - 💾 **Storage Volumes & Disks**:
-              - Mounted partition monitoring (`ext4`, `btrfs`, `xfs`, `zfs`, `vfat`, etc.) with used/free capacity bars.
-            - ℹ️ **Hardware & System Specs**:
-              - Displays Linux OS release, kernel version, CPU model, total RAM, swap, and uptime.
-            - 🎀 **Dual-Mode Header Switcher**:
-              - Effortlessly toggle between `[📜 Logs Viewer]` and `[⚡ Task Manager (TMOG)]`.
-            - 🐾 **Dynamic Mascot Reactions**:
-              - Neko-chan now reacts dynamically to CPU and memory spikes with alerts, sweat drops, and diagnostic speech bubbles!
-            - 🚀 **Auto-Update Engine**:
-              - Seamless in-app one-click update detection and self-replacement for existing users.
-            - 📌 **One-Click Desktop Integration**:
-              - Built-in button to install or update NekoLog directly into your system's Application Launcher menu.
+              - CPU, RAM, Net RX/TX, Disk Read/Write graphs, and per-core utilization gauges.
+            - 🚀 **Auto-Update & Desktop Integration**:
+              - One-click **"📌 Add to App Menu"** button and seamless in-app auto-updater.
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.

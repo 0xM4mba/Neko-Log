@@ -30,6 +30,7 @@ pub struct NekoLogApp {
 
     // Theme & Visuals
     theme_mode: ThemeMode,
+    pub text_scale: f32,
     particles: ParticleSystem,
     mascot: AnimeMascot,
 
@@ -65,7 +66,8 @@ pub struct NekoLogApp {
 impl NekoLogApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         let theme_mode = ThemeMode::SakuraCyberpunk;
-        configure_egui_style(&cc.egui_ctx, theme_mode);
+        let text_scale = 1.0_f32;
+        configure_egui_style(&cc.egui_ctx, theme_mode, text_scale);
 
         let mut level_filters = HashSet::new();
         level_filters.insert(LogLevel::Fatal);
@@ -95,6 +97,7 @@ impl NekoLogApp {
             task_mgr,
 
             theme_mode,
+            text_scale,
             particles: ParticleSystem::new(),
             mascot: AnimeMascot::new(),
 
@@ -281,22 +284,43 @@ impl eframe::App for NekoLogApp {
         // Update auto-updater background tasks
         self.updater.update();
 
+        // Keyboard shortcuts for text size adjustment: Ctrl + Plus/Minus/0
+        let mut scale_changed = false;
+        ctx.input(|i| {
+            if i.modifiers.ctrl {
+                if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
+                    self.text_scale = (self.text_scale + 0.1).clamp(0.75, 1.60);
+                    scale_changed = true;
+                } else if i.key_pressed(egui::Key::Minus) {
+                    self.text_scale = (self.text_scale - 0.1).clamp(0.75, 1.60);
+                    scale_changed = true;
+                } else if i.key_pressed(egui::Key::Num0) {
+                    self.text_scale = 1.0;
+                    scale_changed = true;
+                }
+            }
+        });
+        if scale_changed {
+            configure_egui_style(ctx, self.theme_mode, self.text_scale);
+        }
+
+        let s = self.text_scale.clamp(0.75, 1.60);
         let p = self.theme_mode.palette();
 
         // 1. TOP HEADER PANEL (Responsive multi-row layout without overlapping)
         TopBottomPanel::top("top_header_panel")
             .frame(egui::Frame::none().fill(p.bg_panel).inner_margin(egui::Margin::symmetric(14.0, 8.0)))
             .show(ctx, |ui| {
-                // Row 1: Brand, Mode Switcher, and Theme/Updater Controls
-                ui.horizontal(|ui| {
+                // Row 1: Brand, Mode Switcher, Text Size, and Theme/Updater Controls (Wrapped to prevent overlap!)
+                ui.horizontal_wrapped(|ui| {
                     ui.label(
                         RichText::new("🌸 NEKO-LOG // ログニャン")
-                            .font(FontId::proportional(17.0))
+                            .font(FontId::proportional(17.0 * s))
                             .color(p.accent_pink)
                             .strong(),
                     );
 
-                    ui.add_space(8.0);
+                    ui.add_space(6.0);
 
                     // Mode Switcher Buttons
                     let logs_active = self.mode == AppMode::Logs;
@@ -305,14 +329,14 @@ impl eframe::App for NekoLogApp {
                     let logs_btn = egui::Button::new(
                         RichText::new("📜 Logs Viewer")
                             .color(if logs_active { Color32::BLACK } else { p.text_primary })
-                            .font(FontId::proportional(12.0))
+                            .font(FontId::proportional(12.0 * s))
                             .strong(),
                     ).fill(if logs_active { p.accent_pink } else { p.bg_card });
 
                     let tm_btn = egui::Button::new(
-                        RichText::new("⚡ Task Manager (TMOG)")
+                        RichText::new("⚡ Neko Manager")
                             .color(if tm_active { Color32::BLACK } else { p.text_primary })
-                            .font(FontId::proportional(12.0))
+                            .font(FontId::proportional(12.0 * s))
                             .strong(),
                     ).fill(if tm_active { p.accent_cyan } else { p.bg_card });
 
@@ -324,89 +348,108 @@ impl eframe::App for NekoLogApp {
                     }
 
                     // Show subtitle only if width is sufficient to avoid crowding
-                    if ui.available_width() > 390.0 {
+                    if ui.available_width() > 540.0 {
                         let sub = if self.mode == AppMode::Logs {
                             "Linux System Log Inspector"
                         } else {
-                            "TMOG Linux System & Process Monitor"
+                            "Neko Manager & Hardware Monitor"
                         };
                         ui.label(
                             RichText::new(sub)
-                                .font(FontId::proportional(11.5))
+                                .font(FontId::proportional(11.5 * s))
                                 .color(p.text_muted),
                         );
                     }
 
-                    // Push theme, updater, and particle controls to the right if space allows
-                    let right_controls_width = 390.0;
-                    if ui.available_width() > right_controls_width {
-                        ui.add_space(ui.available_width() - right_controls_width);
+                    ui.separator();
+
+                    // Text Size Controls (A- / % / A+)
+                    if ui.button(RichText::new("A-").font(FontId::proportional(11.5 * s)).strong())
+                        .on_hover_text("Decrease text size (Ctrl + -)")
+                        .clicked()
+                    {
+                        self.text_scale = ((self.text_scale - 0.1).clamp(0.75, 1.60) * 100.0).round() / 100.0;
+                        configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                    }
+                    if ui.button(RichText::new(format!("{:.0}%", s * 100.0)).font(FontId::monospace(11.5 * s)))
+                        .on_hover_text("Reset text size to 100% (Ctrl + 0)")
+                        .clicked()
+                    {
+                        self.text_scale = 1.0;
+                        configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                    }
+                    if ui.button(RichText::new("A+").font(FontId::proportional(12.5 * s)).strong())
+                        .on_hover_text("Increase text size (Ctrl + +)")
+                        .clicked()
+                    {
+                        self.text_scale = ((self.text_scale + 0.1).clamp(0.75, 1.60) * 100.0).round() / 100.0;
+                        configure_egui_style(ctx, self.theme_mode, self.text_scale);
                     }
 
-                    ui.horizontal(|ui| {
-                        // Update Indicator Button
-                        match &self.updater.status {
-                            UpdateStatus::UpdateAvailable(info) => {
-                                let pulse = ((self.total_time * 5.0).sin().abs()) as f32;
-                                let btn_color = Color32::from_rgb(
-                                    (100.0 + 155.0 * pulse) as u8,
-                                    255,
-                                    (150.0 + 105.0 * pulse) as u8,
-                                );
-                                let btn = egui::Button::new(
-                                    RichText::new(format!("✨ Update: v{}!", info.version))
-                                        .color(Color32::BLACK)
-                                        .strong(),
-                                ).fill(btn_color);
-                                if ui.add(btn).clicked() {
-                                    self.updater.show_update_dialog = true;
-                                }
-                            }
-                            UpdateStatus::Downloading { progress, .. } => {
-                                let btn = egui::Button::new(format!("⬇️ {:.0}%", progress * 100.0)).fill(p.accent_purple);
-                                if ui.add(btn).clicked() {
-                                    self.updater.show_update_dialog = true;
-                                }
-                            }
-                            UpdateStatus::ReadyToRestart { .. } => {
-                                let btn = egui::Button::new(
-                                    RichText::new("🔄 Restart App!")
-                                        .color(Color32::BLACK)
-                                        .strong(),
-                                ).fill(p.accent_cyan);
-                                if ui.add(btn).clicked() {
-                                    self.updater.show_update_dialog = true;
-                                }
-                            }
-                            _ => {
-                                if ui.button("🔄 Check Update").clicked() {
-                                    self.updater.start_check();
-                                    self.updater.show_update_dialog = true;
-                                }
+                    ui.separator();
+
+                    // Update Indicator Button
+                    match &self.updater.status {
+                        UpdateStatus::UpdateAvailable(info) => {
+                            let pulse = ((self.total_time * 5.0).sin().abs()) as f32;
+                            let btn_color = Color32::from_rgb(
+                                (100.0 + 155.0 * pulse) as u8,
+                                255,
+                                (150.0 + 105.0 * pulse) as u8,
+                            );
+                            let btn = egui::Button::new(
+                                RichText::new(format!("✨ Update: v{}!", info.version))
+                                    .color(Color32::BLACK)
+                                    .strong(),
+                            ).fill(btn_color);
+                            if ui.add(btn).clicked() {
+                                self.updater.show_update_dialog = true;
                             }
                         }
-
-                        // Theme Mode Selector
-                        egui::ComboBox::from_id_salt("theme_selector")
-                            .selected_text(self.theme_mode.name())
-                            .show_ui(ui, |ui| {
-                                for theme in ThemeMode::ALL {
-                                    if ui.selectable_value(&mut self.theme_mode, theme, theme.name()).clicked() {
-                                        configure_egui_style(ctx, self.theme_mode);
-                                    }
-                                }
-                            });
-
-                        // Particle Toggle
-                        let petal_label = if self.particles.enabled {
-                            "🌸 Petals: ON"
-                        } else {
-                            "🌸 Petals: OFF"
-                        };
-                        if ui.button(petal_label).clicked() {
-                            self.particles.enabled = !self.particles.enabled;
+                        UpdateStatus::Downloading { progress, .. } => {
+                            let btn = egui::Button::new(format!("⬇️ {:.0}%", progress * 100.0)).fill(p.accent_purple);
+                            if ui.add(btn).clicked() {
+                                self.updater.show_update_dialog = true;
+                            }
                         }
-                    });
+                        UpdateStatus::ReadyToRestart { .. } => {
+                            let btn = egui::Button::new(
+                                RichText::new("🔄 Restart App!")
+                                    .color(Color32::BLACK)
+                                    .strong(),
+                            ).fill(p.accent_cyan);
+                            if ui.add(btn).clicked() {
+                                self.updater.show_update_dialog = true;
+                            }
+                        }
+                        _ => {
+                            if ui.button("🔄 Check Update").clicked() {
+                                self.updater.start_check();
+                                self.updater.show_update_dialog = true;
+                            }
+                        }
+                    }
+
+                    // Theme Mode Selector
+                    egui::ComboBox::from_id_salt("theme_selector")
+                        .selected_text(self.theme_mode.name())
+                        .show_ui(ui, |ui| {
+                            for theme in ThemeMode::ALL {
+                                if ui.selectable_value(&mut self.theme_mode, theme, theme.name()).clicked() {
+                                    configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                                }
+                            }
+                        });
+
+                    // Particle Toggle
+                    let petal_label = if self.particles.enabled {
+                        "🌸 Petals: ON"
+                    } else {
+                        "🌸 Petals: OFF"
+                    };
+                    if ui.button(petal_label).clicked() {
+                        self.particles.enabled = !self.particles.enabled;
+                    }
                 });
 
                 ui.add_space(5.0);
@@ -434,7 +477,7 @@ impl eframe::App for NekoLogApp {
                         };
                         ui.label(
                             RichText::new(status_badge)
-                                .font(FontId::proportional(11.5))
+                                .font(FontId::proportional(11.5 * s))
                                 .color(beacon_color)
                                 .strong(),
                         );
@@ -480,15 +523,15 @@ impl eframe::App for NekoLogApp {
                             self.export_logs_text();
                         }
                     } else {
-                        // Task Manager Action & Quick Telemetry Ribbon
+                        // Neko Manager Action & Quick Telemetry Ribbon
                         let cpu = self.task_mgr.telemetry.total_cpu_percent;
                         let mem_used_gib = self.task_mgr.telemetry.mem_used as f64 / 1024.0 / 1024.0 / 1024.0;
                         let mem_tot_gib = self.task_mgr.telemetry.mem_total as f64 / 1024.0 / 1024.0 / 1024.0;
                         let mem_pct = (self.task_mgr.telemetry.mem_used as f32 / self.task_mgr.telemetry.mem_total as f32 * 100.0).clamp(0.0, 100.0);
 
                         ui.label(
-                            RichText::new("● TMOG ACTIVE")
-                                .font(FontId::proportional(11.5))
+                            RichText::new("● NEKO MANAGER ACTIVE")
+                                .font(FontId::proportional(11.5 * s))
                                 .color(p.accent_green)
                                 .strong(),
                         );
@@ -498,7 +541,7 @@ impl eframe::App for NekoLogApp {
                         let cpu_color = if cpu > 80.0 { p.accent_red } else if cpu > 50.0 { p.accent_yellow } else { p.accent_cyan };
                         ui.label(
                             RichText::new(format!("🖥️ CPU: {:.1}%", cpu))
-                                .font(FontId::proportional(12.0))
+                                .font(FontId::proportional(12.0 * s))
                                 .color(cpu_color)
                                 .strong(),
                         );
@@ -507,7 +550,7 @@ impl eframe::App for NekoLogApp {
 
                         ui.label(
                             RichText::new(format!("🧠 RAM: {:.1} / {:.1} GiB ({:.0}%)", mem_used_gib, mem_tot_gib, mem_pct))
-                                .font(FontId::proportional(12.0))
+                                .font(FontId::proportional(12.0 * s))
                                 .color(p.accent_purple),
                         );
 
@@ -900,10 +943,10 @@ impl eframe::App for NekoLogApp {
                             }
                         }
                     } else {
-                        // Task Manager Navigation & Telemetry Widgets
+                        // Neko Manager Navigation & Telemetry Widgets
                         ui.label(
-                            RichText::new("⚡ TMOG NAVIGATION")
-                                .font(FontId::proportional(12.5))
+                            RichText::new("⚡ NEKO MANAGER NAVIGATION")
+                                .font(FontId::proportional(12.5 * s))
                                 .color(p.accent_purple)
                                 .strong(),
                         );
@@ -912,7 +955,7 @@ impl eframe::App for NekoLogApp {
                             (TaskManagerTab::Processes, "⚡ Active Processes"),
                             (TaskManagerTab::Performance, "📈 Performance & Telemetry"),
                             (TaskManagerTab::Disks, "💾 Storage & Disks"),
-                            (TaskManagerTab::SystemInfo, "ℹ️ Hardware & Specs"),
+                            (TaskManagerTab::SystemInfo, "ℹ️ CPU, GPU & Hardware"),
                         ];
 
                         for (tab, title) in tabs {
@@ -928,7 +971,7 @@ impl eframe::App for NekoLogApp {
                         // Telemetry Quick Gauges
                         ui.label(
                             RichText::new("📊 SYSTEM GAUGES")
-                                .font(FontId::proportional(12.5))
+                                .font(FontId::proportional(12.5 * s))
                                 .color(p.accent_cyan)
                                 .strong(),
                         );
@@ -941,6 +984,25 @@ impl eframe::App for NekoLogApp {
                             });
                         });
                         ui.add(egui::ProgressBar::new(cpu / 100.0).fill(p.accent_cyan).desired_height(6.0));
+
+                        if let Some(temp) = self.task_mgr.telemetry.cpu_details.package_temp_c {
+                            ui.horizontal(|ui| {
+                                ui.label("CPU Temp:");
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let t_col = if temp > 85.0 { p.accent_red } else if temp > 70.0 { p.accent_yellow } else { p.accent_green };
+                                    ui.colored_label(t_col, format!("{:.1} °C", temp));
+                                });
+                            });
+                        }
+
+                        if let Some(mhz) = self.task_mgr.telemetry.cpu_details.cur_freq_mhz {
+                            ui.horizontal(|ui| {
+                                ui.label("CPU Clock:");
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    ui.colored_label(p.accent_yellow, format!("{:.2} GHz", mhz / 1000.0));
+                                });
+                            });
+                        }
 
                         ui.add_space(6.0);
 
@@ -966,13 +1028,41 @@ impl eframe::App for NekoLogApp {
                             ui.add(egui::ProgressBar::new(swap_pct).fill(p.accent_yellow).desired_height(6.0));
                         }
 
+                        if !self.task_mgr.telemetry.gpus.is_empty() {
+                            ui.add_space(8.0);
+                            ui.separator();
+                            ui.label(
+                                RichText::new("🎮 GPU TELEMETRY")
+                                    .font(FontId::proportional(12.5 * s))
+                                    .color(p.accent_pink)
+                                    .strong(),
+                            );
+                            for gpu in &self.task_mgr.telemetry.gpus {
+                                let label = gpu.name.replace("NVIDIA GeForce ", "").replace("Laptop GPU", "");
+                                ui.colored_label(p.accent_cyan, label.trim());
+                                let mut stats = Vec::new();
+                                if let Some(u) = gpu.utilization_pct {
+                                    stats.push(format!("Load: {:.0}%", u));
+                                }
+                                if let Some(t) = gpu.temp_c {
+                                    stats.push(format!("Temp: {:.0}°C", t));
+                                }
+                                if let (Some(used), Some(tot)) = (gpu.vram_used_mb, gpu.vram_total_mb) {
+                                    stats.push(format!("VRAM: {}/{}MB", used, tot));
+                                }
+                                if !stats.is_empty() {
+                                    ui.colored_label(p.text_muted, stats.join(" | "));
+                                }
+                            }
+                        }
+
                         ui.add_space(10.0);
                         ui.separator();
 
                         // Quick Process Filters
                         ui.label(
                             RichText::new("🍙 PROCESS QUICK FILTERS")
-                                .font(FontId::proportional(12.5))
+                                .font(FontId::proportional(12.5 * s))
                                 .color(p.accent_pink)
                                 .strong(),
                         );
@@ -1073,7 +1163,8 @@ impl eframe::App for NekoLogApp {
                         ui.separator();
 
                         // Virtualized Scroll Area for log lines
-                        let row_height = 24.0;
+                        let row_height = 24.0 * s;
+                        let col_s = s.max(1.0);
                         let num_rows = self.filtered_indices.len();
 
                         let mut clicked_entry_idx: Option<usize> = None;
@@ -1125,17 +1216,17 @@ impl eframe::App for NekoLogApp {
                                         Pos2::new(rect.left() + 6.0, y),
                                         egui::Align2::LEFT_CENTER,
                                         line_str,
-                                        FontId::monospace(11.5),
+                                        FontId::monospace(11.5 * s),
                                         p.text_muted,
                                     );
 
                                     // 2. Anime Badge
                                     let badge = entry.level.anime_badge();
                                     row_painter.text(
-                                        Pos2::new(rect.left() + 75.0, y),
+                                        Pos2::new(rect.left() + 75.0 * col_s, y),
                                         egui::Align2::LEFT_CENTER,
                                         badge,
-                                        FontId::proportional(11.5),
+                                        FontId::proportional(11.5 * s),
                                         level_color,
                                     );
 
@@ -1146,10 +1237,10 @@ impl eframe::App for NekoLogApp {
                                         &entry.timestamp
                                     };
                                     row_painter.text(
-                                        Pos2::new(rect.left() + 170.0, y),
+                                        Pos2::new(rect.left() + 170.0 * col_s, y),
                                         egui::Align2::LEFT_CENTER,
                                         ts_str,
-                                        FontId::monospace(11.0),
+                                        FontId::monospace(11.0 * s),
                                         p.accent_cyan,
                                     );
 
@@ -1160,15 +1251,15 @@ impl eframe::App for NekoLogApp {
                                         entry.service.clone()
                                     };
                                     row_painter.text(
-                                        Pos2::new(rect.left() + 310.0, y),
+                                        Pos2::new(rect.left() + 310.0 * col_s, y),
                                         egui::Align2::LEFT_CENTER,
                                         svc_str,
-                                        FontId::proportional(11.5),
+                                        FontId::proportional(11.5 * s),
                                         p.accent_yellow,
                                     );
 
                                     // 5. Message
-                                    let msg_clip_x = rect.left() + 450.0;
+                                    let msg_clip_x = rect.left() + 450.0 * col_s;
                                     let msg_str = if entry.message.len() > 140 {
                                         format!("{}...", &entry.message[..137])
                                     } else {
@@ -1178,7 +1269,7 @@ impl eframe::App for NekoLogApp {
                                         Pos2::new(msg_clip_x, y),
                                         egui::Align2::LEFT_CENTER,
                                         msg_str,
-                                        FontId::monospace(12.0),
+                                        FontId::monospace(12.0 * s),
                                         p.text_primary,
                                     );
                                 }
@@ -1266,7 +1357,7 @@ impl eframe::App for NekoLogApp {
                         }
                     }
                     AppMode::TaskManager => {
-                        self.task_mgr.render(ui, &p, self.total_time);
+                        self.task_mgr.render(ui, &p, self.total_time, self.text_scale);
                     }
                 }
             });

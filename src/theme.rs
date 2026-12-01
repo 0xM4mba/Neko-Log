@@ -110,8 +110,9 @@ impl ThemeMode {
     }
 }
 
-pub fn configure_egui_style(ctx: &egui::Context, theme: ThemeMode) {
+pub fn configure_egui_style(ctx: &egui::Context, theme: ThemeMode, text_scale: f32) {
     let p = theme.palette();
+    let s = text_scale.clamp(0.75, 1.60);
     let mut visuals = egui::Visuals::dark();
 
     visuals.override_text_color = Some(p.text_primary);
@@ -149,19 +150,23 @@ pub fn configure_egui_style(ctx: &egui::Context, theme: ThemeMode) {
     style.spacing.button_padding = egui::vec2(10.0, 6.0);
     style.text_styles.insert(
         TextStyle::Heading,
-        FontId::new(20.0, FontFamily::Proportional),
+        FontId::new(20.0 * s, FontFamily::Proportional),
     );
     style.text_styles.insert(
         TextStyle::Body,
-        FontId::new(13.5, FontFamily::Proportional),
+        FontId::new(13.5 * s, FontFamily::Proportional),
     );
     style.text_styles.insert(
         TextStyle::Monospace,
-        FontId::new(12.5, FontFamily::Monospace),
+        FontId::new(12.5 * s, FontFamily::Monospace),
     );
     style.text_styles.insert(
         TextStyle::Button,
-        FontId::new(13.0, FontFamily::Proportional),
+        FontId::new(13.0 * s, FontFamily::Proportional),
+    );
+    style.text_styles.insert(
+        TextStyle::Small,
+        FontId::new(11.0 * s, FontFamily::Proportional),
     );
     ctx.set_style(style);
 }
