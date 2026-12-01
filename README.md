@@ -4,7 +4,7 @@
 >
 > Features an **animated chibi mascot (Neko-chan)**, **sakura blossom physics**, **real-time 60-second telemetry sparkline graphs**, **CPU, GPU, Motherboard, Storage, Network, Battery & Thermal hardware specs**, **process management**, **adjustable text size (`A-` / `A+`)**, **responsive multi-row layout**, and **cyberpunk themes**.
 
-Designed to run natively across **any Linux distribution** (Ubuntu, Debian, Fedora, Arch Linux, openSUSE, Linux Mint, Void, Alpine, etc.) on both **Wayland** and **X11**. Available as a standalone binary and universal AppImage (`neko-log-v1.2.0.AppImage`).
+Designed to run natively across **any Linux distribution** (Ubuntu, Debian, Fedora, Arch Linux, openSUSE, Linux Mint, Void, Alpine, etc.) on both **Wayland** and **X11**. Available as a standalone binary and universal AppImage (`neko-log-v1.3.0.AppImage`).
 
 ---
 
@@ -41,22 +41,29 @@ A complete, zero-overhead Linux process manager and deep hardware telemetry suit
   - `⏸ Pause (SIGSTOP)`: Temporarily freeze process execution
   - `▶ Resume (SIGCONT)`: Resume paused process
 
-### 2. 📈 Telemetry & 60-Second Sparkline Graphs
-- **Rolling 60-Second Real-Time Sparkline Graphs**:
-  - `🖥️ CPU Total Utilization (%)`: Real-time aggregate processor activity.
-  - `🧠 Memory Usage History (%)`: Rolling RAM usage curve.
-  - `🌐 Network Throughput (KB/s)`: Download (RX) and upload (TX) network rates.
-  - `💾 Disk I/O Throughput (KB/s)`: Read and write disk speeds.
+### 2. 📈 CPU, GPU & Telemetry Graphs (60s)
+- **CPU Telemetry Graphs**:
+  - `📈 CPU Total Utilization (%)`: Real-time aggregate processor activity.
+  - `🕒 CPU Average Clock Speed (GHz)`: Real-time CPU boost/scaling frequency curve.
+  - `🌡️ CPU Package Temperature`: 60-second live CPU thermal curve.
+- **GPU Graphics Telemetry Graphs (Per-GPU)**:
+  - Dedicated 60s sparklines for every detected GPU (NVIDIA, AMD, Intel): **GPU Load (%)**, **VRAM Usage (MB)**, **GPU Temperature**, and **Core Clock (MHz)**.
+- **RAM, Network & Disk I/O Graphs**:
+  - `🧠 Memory Usage (%)`, `🌐 Network Download RX & Upload TX (KB/s)`, `📖 Disk Read & ✍ Write Throughput (KB/s)`.
 - **Per-Core Logical Processor Utilization**:
   - Dedicated multi-column visual bars tracking utilization on every CPU core (2 to 64+ cores).
-- **Live Summary Cards**:
-  - Instant cards for CPU load, CPU clock (GHz), CPU package temp, RAM breakdown, active swap, Net/Disk rates, and live GPU stats (load %, VRAM used/total, temp).
 
-### 3. 💾 Storage Volumes & Disks
+### 3. 🌡️ Thermals & Heatup Culprit Finder
+- **Live Thermal Health Dashboard**: Peak sensor status (`❄️ Cool`, `🌤️ Warm`, `🔥 Heating Up`, `💥 Critical Heat`) with Neko-chan alerts & `°C / °F` toggle.
+- **Live Temperature Graphs (60s)**: CPU Package Temp, Peak System Temp, and per-GPU Temperature curves.
+- **Heatup Culprits Finder**: Ranks running apps and processes by thermal impact — combining sustained CPU moving-average burn, active GPU compute/render usage (`nvidia-smi pmon`), and thread activity — with direct **`⏸ Pause`**, **`🛑 End Task`**, and **`🔥 Force Kill`** buttons to cool down your system immediately.
+- **All System Fans & Sensors**: Displays cooling fan RPMs and live `/sys/class/hwmon` sensor gauges across CPU cores, NVMe SSDs, RAM DIMMs, and ACPI zones.
+
+### 4. 💾 Storage Volumes & Disks
 - Auto-detects all mounted Linux partitions and filesystems (`ext4`, `btrfs`, `xfs`, `zfs`, `vfat`, etc.).
 - Displays mount points, device paths, filesystem types, used bytes, total capacity, and free space with color-coded capacity bars.
 
-### 4. ℹ️ Complete CPU, GPU & Hardware Specs
+### 5. ℹ️ Complete CPU, GPU & Hardware Specs
 - **CPU Details**: Model, Vendor, Architecture, Physical Cores & Logical Threads, Live & Boost Max Clock Speeds, L2/L3 Cache, Virtualization (VT-x / AMD-V), ISA Extensions (AVX2, AVX-512, AES-NI, etc.), and Package Temperature.
 - **GPU Graphics Adapters**: Detects all discrete & integrated GPUs (NVIDIA, AMD, Intel, VirtIO/VM) via `/sys/class/drm`, `/proc/driver/nvidia`, and `nvidia-smi`/`lspci` — displaying Model, Vendor, PCI Slot, Kernel Driver & Version, VRAM Usage/Total/Free, GPU Utilization %, Temperature, and Core Clock.
 - **System Platform & Motherboard**: Manufacturer, Product Name, Chassis Type, Motherboard Vendor/Model, BIOS/UEFI Vendor/Version/Date.
@@ -117,8 +124,8 @@ A complete, zero-overhead Linux process manager and deep hardware telemetry suit
 ```
 or run the portable AppImage:
 ```bash
-chmod +x ./neko-log-v1.2.0.AppImage
-./neko-log-v1.2.0.AppImage
+chmod +x ./neko-log-v1.3.0.AppImage
+./neko-log-v1.3.0.AppImage
 ```
 
 ### Build from source:

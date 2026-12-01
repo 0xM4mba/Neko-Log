@@ -57,7 +57,7 @@ jobs:
 
           TAG_NAME="${{ github.ref_name }}"
           if [ -z "$TAG_NAME" ]; then
-            TAG_NAME="v1.2.0"
+            TAG_NAME="v1.3.0"
           fi
 
           echo "Packaging neko-log-${TAG_NAME}.AppImage..."
@@ -77,19 +77,17 @@ jobs:
             🌸 **NekoLog (ログニャン) - Anime Linux Log Viewer & Neko Manager**
             
             ### ✨ What's New in ${{ github.ref_name }}:
-            - ⚡ **Renamed to Neko Manager**: Clean unified Neko-themed System & Process Manager!
-              - Active Processes table with real-time CPU %, Memory (RSS), PID, User, and Threads.
-              - Sortable columns, instant search, and one-click process actions (`SIGTERM`, `SIGKILL`, `SIGSTOP`, `SIGCONT`).
-            - 🖥️ **Complete CPU, GPU & Full Hardware Specs**:
-              - **CPU**: Processor model, vendor, architecture, physical cores & logical threads, live & boost max clock speeds, cache, virtualization (VT-x / AMD-V), ISA extensions, and package temp.
-              - **GPU**: Multi-GPU detection (NVIDIA, AMD, Intel, VM) with model, vendor, PCI slot, driver/version, VRAM usage/total/free, GPU load %, temperature, and core clock.
-              - **Full Hardware Suite**: Motherboard & BIOS/UEFI info, RAM/Swap architecture, NVMe/SSD/HDD drives, Network interfaces (Wi-Fi/Ethernet, speed, MAC, RX/TX), Battery health & power draw, ALSA audio devices, and live thermal `/sys/class/hwmon` sensors.
-            - 🔠 **Adjustable Text Size**:
-              - Added `[A-]`, `[100%]`, `[A+]` buttons in the top bar (plus `Ctrl + +`, `Ctrl + -`, `Ctrl + 0`) to scale UI text size cleanly across the entire app!
-            - 📈 **60-Second Real-Time Telemetry Sparkline Graphs**:
-              - CPU, RAM, Net RX/TX, Disk Read/Write graphs, and per-core utilization gauges.
-            - 🚀 **Auto-Update & Desktop Integration**:
-              - One-click **"📌 Add to App Menu"** button and seamless in-app auto-updater.
+            - 📈 **Expanded CPU, GPU & System Graphs**:
+              - **CPU Graphs**: 60s sparklines for Total CPU Utilization (%), Average CPU Clock Speed (GHz), and CPU Package Temperature!
+              - **Per-GPU Graphs**: Dedicated 60s sparklines for every detected GPU (NVIDIA, AMD, Intel) showing GPU Core Load (%), VRAM Usage (MB), Temperature, and Core Clock (MHz).
+              - **Network & Disk Graphs**: Separate 60s sparklines for Memory %, Network RX/TX, and Disk Read/Write throughput.
+            - 🌡️ **New Thermals & Heatup Culprit Finder Tab (`🌡️ Thermals & Heat`)**:
+              - **Thermal Health Banner & `°C / °F` Toggle**: Live Peak Sensor, CPU Package, and GPU temperatures with Neko-chan overheat alerts.
+              - **Live Temperature Graphs (60s)**: Rolling thermal curves for CPU, Peak System Sensor, and GPUs.
+              - **Heatup Culprit Finder**: Ranks running apps and processes causing system heatup by combining sustained CPU burn, active GPU compute/render usage (`nvidia-smi pmon`), and threads — with instant **`⏸ Pause`**, **`🛑 End Task`**, and **`🔥 Force Kill`** buttons!
+              - **Cooling Fans & All Thermal Sensors**: Displays fan RPMs and live `/sys/class/hwmon` thermal gauges across cores, NVMe SSDs, and RAM DIMMs.
+            - 🖥️ **Complete Hardware Specs & Adjustable Text Size**:
+              - Full CPU, GPU, Motherboard/BIOS, Drives, Network, Battery & Audio specs + **`A-` / `A+`** UI text scaling (`Ctrl + +` / `Ctrl + -`).
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.

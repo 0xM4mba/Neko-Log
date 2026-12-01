@@ -262,17 +262,25 @@ impl eframe::App for NekoLogApp {
             let cpu = self.task_mgr.telemetry.total_cpu_percent;
             let mem_pct = (self.task_mgr.telemetry.mem_used as f32 / self.task_mgr.telemetry.mem_total as f32 * 100.0).clamp(0.0, 100.0);
             let proc_count = self.task_mgr.processes.len();
-            let errs = if cpu > 85.0 || mem_pct > 90.0 { 1 } else { 0 };
-            let warns = if cpu > 65.0 || mem_pct > 75.0 { 1 } else { 0 };
+            let cpu_temp = self.task_mgr.telemetry.cpu_details.package_temp_c.unwrap_or(0.0);
+            let max_gpu_temp = self.task_mgr.telemetry.gpus.iter().filter_map(|g| g.temp_c).fold(0.0_f32, f32::max);
+            let peak_temp = cpu_temp.max(max_gpu_temp);
+
+            let errs = if cpu > 85.0 || mem_pct > 90.0 || peak_temp >= 85.0 { 1 } else { 0 };
+            let warns = if cpu > 65.0 || mem_pct > 75.0 || peak_temp >= 72.0 { 1 } else { 0 };
 
             self.mascot.update(dt, errs, warns, proc_count);
             if self.mascot.speech_timer >= 7.8 {
-                if cpu > 85.0 {
+                if peak_temp >= 85.0 {
+                    self.mascot.speech_text = format!("Hyaaa! System temp is {:.1}°C! Check Thermals & Heat to cool down! 🔥ヽ(ﾟДﾟ)ﾉ", peak_temp);
+                } else if cpu > 85.0 {
                     self.mascot.speech_text = format!("Hyaaa! CPU is at {:.1}%! Tasks are cooking nya~ (ノ°Д°）ノ", cpu);
                 } else if mem_pct > 85.0 {
                     self.mascot.speech_text = format!("RAM usage is at {:.1}%! Don't let OOM killer wake up! ヽ(ﾟДﾟ)ﾉ", mem_pct);
+                } else if peak_temp >= 72.0 {
+                    self.mascot.speech_text = format!("Warm system alert ({:.1}°C)! Keeping an eye on cooling sensors~ (；^ω^)", peak_temp);
                 } else {
-                    self.mascot.speech_text = format!("All {} processes running smoothly! CPU: {:.1}% | RAM: {:.1}% nya~ ✨", proc_count, cpu, mem_pct);
+                    self.mascot.speech_text = format!("All {} processes running cool! CPU: {:.1}% | {:.1}°C nya~ ✨", proc_count, cpu, peak_temp);
                 }
             }
             (errs, warns)
@@ -953,7 +961,8 @@ impl eframe::App for NekoLogApp {
 
                         let tabs = [
                             (TaskManagerTab::Processes, "⚡ Active Processes"),
-                            (TaskManagerTab::Performance, "📈 Performance & Telemetry"),
+                            (TaskManagerTab::Performance, "📈 CPU, GPU & Graphs"),
+                            (TaskManagerTab::Thermals, "🌡️ Thermals & Heat"),
                             (TaskManagerTab::Disks, "💾 Storage & Disks"),
                             (TaskManagerTab::SystemInfo, "ℹ️ CPU, GPU & Hardware"),
                         ];

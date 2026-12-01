@@ -15,6 +15,7 @@ use crate::theme::AnimePalette;
 pub enum TaskManagerTab {
     Processes,
     Performance,
+    Thermals,
     Disks,
     SystemInfo,
 }
@@ -130,6 +131,26 @@ pub struct GpuInfo {
     pub utilization_pct: Option<f32>,
     pub temp_c: Option<f32>,
     pub clock_mhz: Option<u32>,
+    pub clock_max_mhz: Option<u32>,
+}
+
+#[derive(Debug, Clone)]
+pub struct GpuHistory {
+    pub util_history: VecDeque<f32>,
+    pub vram_history: VecDeque<f32>,
+    pub temp_history: VecDeque<f32>,
+    pub clock_history: VecDeque<f32>,
+}
+
+impl GpuHistory {
+    pub fn new() -> Self {
+        Self {
+            util_history: VecDeque::from(vec![0.0; 60]),
+            vram_history: VecDeque::from(vec![0.0; 60]),
+            temp_history: VecDeque::from(vec![0.0; 60]),
+            clock_history: VecDeque::from(vec![0.0; 60]),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -190,6 +211,18 @@ pub struct SensorReading {
     pub crit_c: Option<f32>,
 }
 
+#[derive(Debug, Clone)]
+pub struct FanReading {
+    pub chip: String,
+    pub label: String,
+    pub rpm: u32,
+}
+
+pub struct GpuPollResult {
+    pub gpus: Vec<GpuInfo>,
+    pub proc_gpu_load: HashMap<u32, (f32, f32)>, // pid -> (sm_pct, mem_pct)
+}
+
 pub struct SystemTelemetry {
     // CPU
     pub total_cpu_percent: f32,
@@ -229,6 +262,8 @@ pub struct SystemTelemetry {
     pub batteries: Vec<BatteryInfo>,
     pub audio_devices: Vec<AudioDevice>,
     pub sensors: Vec<SensorReading>,
+    pub fans: Vec<FanReading>,
+    pub proc_gpu_load: HashMap<u32, (f32, f32)>, // pid -> (gpu_sm_pct, gpu_mem_pct)
 
     // General & Environment
     pub uptime_secs: u64,
@@ -240,11 +275,15 @@ pub struct SystemTelemetry {
 
     // Rolling History (60 samples)
     pub cpu_history: VecDeque<f32>,
+    pub cpu_freq_history: VecDeque<f32>,
+    pub cpu_temp_history: VecDeque<f32>,
+    pub hottest_temp_history: VecDeque<f32>,
     pub mem_history: VecDeque<f32>,
     pub net_rx_history: VecDeque<f32>,
     pub net_tx_history: VecDeque<f32>,
     pub disk_read_history: VecDeque<f32>,
     pub disk_write_history: VecDeque<f32>,
+    pub gpu_histories: HashMap<String, GpuHistory>,
 
     // Internal previous counters & non-blocking GPU poller
     prev_cpu_times: (u64, u64), // (work, total)
@@ -253,7 +292,7 @@ pub struct SystemTelemetry {
     prev_disk_bytes: (u64, u64), // (read, write)
     prev_sample_time: Instant,
     last_gpu_poll: Instant,
-    gpu_rx: Option<Receiver<Vec<GpuInfo>>>,
+    gpu_rx: Option<Receiver<GpuPollResult>>,
 }
 
 impl SystemTelemetry {
@@ -263,12 +302,17 @@ impl SystemTelemetry {
         let core_count = cpu_details.logical_threads;
         let (os_name, kernel_release, hostname, desktop_env, display_server) = read_host_info();
         let gpus = detect_gpus_initial();
+        let mut gpu_histories = HashMap::new();
+        for g in &gpus {
+            gpu_histories.insert(g.slot.clone(), GpuHistory::new());
+        }
         let board = read_board_info();
         let physical_drives = read_storage_drives();
         let net_interfaces = read_network_interfaces();
         let batteries = read_batteries();
         let audio_devices = read_audio_devices();
         let sensors = read_hwmon_sensors();
+        let fans = read_hwmon_fans();
 
         Self {
             total_cpu_percent: 0.0,
@@ -301,6 +345,8 @@ impl SystemTelemetry {
             batteries,
             audio_devices,
             sensors,
+            fans,
+            proc_gpu_load: HashMap::new(),
 
             uptime_secs: 0,
             os_name,
@@ -310,11 +356,15 @@ impl SystemTelemetry {
             display_server,
 
             cpu_history: VecDeque::from(vec![0.0; 60]),
+            cpu_freq_history: VecDeque::from(vec![0.0; 60]),
+            cpu_temp_history: VecDeque::from(vec![0.0; 60]),
+            hottest_temp_history: VecDeque::from(vec![0.0; 60]),
             mem_history: VecDeque::from(vec![0.0; 60]),
             net_rx_history: VecDeque::from(vec![0.0; 60]),
             net_tx_history: VecDeque::from(vec![0.0; 60]),
             disk_read_history: VecDeque::from(vec![0.0; 60]),
             disk_write_history: VecDeque::from(vec![0.0; 60]),
+            gpu_histories,
 
             prev_cpu_times: (0, 0),
             prev_per_core: Vec::new(),
@@ -335,7 +385,11 @@ impl SystemTelemetry {
         self.batteries = read_batteries();
         self.audio_devices = read_audio_devices();
         self.sensors = read_hwmon_sensors();
+        self.fans = read_hwmon_fans();
         self.gpus = detect_gpus_initial();
+        for g in &self.gpus {
+            self.gpu_histories.entry(g.slot.clone()).or_insert_with(GpuHistory::new);
+        }
         self.trigger_gpu_live_poll();
     }
 
@@ -349,8 +403,11 @@ impl SystemTelemetry {
         self.last_gpu_poll = Instant::now();
 
         thread::spawn(move || {
-            refresh_gpu_live_metrics(&mut current_gpus);
-            let _ = tx.send(current_gpus);
+            let proc_gpu_load = refresh_gpu_live_metrics(&mut current_gpus);
+            let _ = tx.send(GpuPollResult {
+                gpus: current_gpus,
+                proc_gpu_load,
+            });
         });
     }
 
@@ -505,17 +562,42 @@ impl SystemTelemetry {
         self.partitions = read_partitions();
         self.cpu_details.cur_freq_mhz = read_live_cpu_freq_mhz();
         self.sensors = read_hwmon_sensors();
+        self.fans = read_hwmon_fans();
         self.cpu_details.package_temp_c = extract_cpu_package_temp(&self.sensors);
         self.net_interfaces = read_network_interfaces();
         self.batteries = read_batteries();
 
-        // Non-blocking GPU live poll every 2.5 seconds
-        if self.last_gpu_poll.elapsed().as_secs_f32() >= 2.5 {
+        // Non-blocking GPU live poll every 1.5 seconds
+        if self.last_gpu_poll.elapsed().as_secs_f32() >= 1.5 {
             self.trigger_gpu_live_poll();
         }
 
         // 8. Push to rolling history queues
         push_history(&mut self.cpu_history, self.total_cpu_percent);
+        let cpu_ghz = self.cpu_details.cur_freq_mhz.unwrap_or(0.0) / 1000.0;
+        push_history(&mut self.cpu_freq_history, cpu_ghz);
+        let cpu_temp = self.cpu_details.package_temp_c.unwrap_or(0.0);
+        push_history(&mut self.cpu_temp_history, cpu_temp);
+
+        let hottest = self
+            .sensors
+            .iter()
+            .map(|s| s.value_c)
+            .chain(self.gpus.iter().filter_map(|g| g.temp_c))
+            .fold(0.0_f32, f32::max);
+        push_history(&mut self.hottest_temp_history, hottest);
+
+        for gpu in &self.gpus {
+            let hist = self
+                .gpu_histories
+                .entry(gpu.slot.clone())
+                .or_insert_with(GpuHistory::new);
+            push_history(&mut hist.util_history, gpu.utilization_pct.unwrap_or(0.0));
+            push_history(&mut hist.vram_history, gpu.vram_used_mb.unwrap_or(0) as f32);
+            push_history(&mut hist.temp_history, gpu.temp_c.unwrap_or(0.0));
+            push_history(&mut hist.clock_history, gpu.clock_mhz.unwrap_or(0) as f32);
+        }
+
         let mem_pct = (self.mem_used as f32 / self.mem_total as f32 * 100.0).clamp(0.0, 100.0);
         push_history(&mut self.mem_history, mem_pct);
         push_history(&mut self.net_rx_history, self.net_rx_rate);
@@ -526,8 +608,9 @@ impl SystemTelemetry {
 
     pub fn poll_async(&mut self) {
         if let Some(ref rx) = self.gpu_rx {
-            if let Ok(updated_gpus) = rx.try_recv() {
-                self.gpus = updated_gpus;
+            if let Ok(result) = rx.try_recv() {
+                self.gpus = result.gpus;
+                self.proc_gpu_load = result.proc_gpu_load;
                 self.gpu_rx = None;
             }
         }
@@ -543,10 +626,12 @@ pub struct TaskManager {
     pub search_query: String,
     pub sort_by: ProcessSortBy,
     pub sort_ascending: bool,
+    pub temp_fahrenheit: bool,
     pub status_message: Option<(String, f32)>, // (message, timer)
     user_map: HashMap<u32, String>,
     last_refresh: Instant,
     prev_proc_cpu: HashMap<u32, u64>,
+    proc_heat_ema: HashMap<u32, f32>,
 }
 
 impl TaskManager {
@@ -563,10 +648,12 @@ impl TaskManager {
             search_query: String::new(),
             sort_by: ProcessSortBy::Cpu,
             sort_ascending: false,
+            temp_fahrenheit: false,
             status_message: None,
             user_map,
             last_refresh: Instant::now() - std::time::Duration::from_secs(5),
             prev_proc_cpu: HashMap::new(),
+            proc_heat_ema: HashMap::new(),
         }
     }
 
@@ -592,6 +679,7 @@ impl TaskManager {
     pub fn refresh_processes(&mut self) {
         let mem_total = self.telemetry.mem_total.max(1);
         let mut new_list = Vec::new();
+        let mut active_pids = BTreeSet::new();
 
         if let Ok(entries) = fs::read_dir("/proc") {
             for entry in entries.flatten() {
@@ -600,12 +688,17 @@ impl TaskManager {
                 if let Ok(pid) = name_str.parse::<u32>() {
                     let proc_dir = entry.path();
                     if let Some(item) = read_process_item(pid, &proc_dir, &self.user_map, mem_total, &mut self.prev_proc_cpu) {
+                        active_pids.insert(pid);
+                        let prev_ema = self.proc_heat_ema.get(&pid).copied().unwrap_or(item.cpu_percent);
+                        let new_ema = prev_ema * 0.65 + item.cpu_percent * 0.35;
+                        self.proc_heat_ema.insert(pid, new_ema);
                         new_list.push(item);
                     }
                 }
             }
         }
 
+        self.proc_heat_ema.retain(|pid, _| active_pids.contains(pid));
         self.processes = new_list;
     }
 
@@ -681,7 +774,8 @@ impl TaskManager {
         ui.horizontal_wrapped(|ui| {
             let tabs = [
                 (TaskManagerTab::Processes, "⚡ Active Processes"),
-                (TaskManagerTab::Performance, "📈 Telemetry & Graphs"),
+                (TaskManagerTab::Performance, "📈 CPU, GPU & Graphs"),
+                (TaskManagerTab::Thermals, "🌡️ Thermals & Heat"),
                 (TaskManagerTab::Disks, "💾 Storage & Disks"),
                 (TaskManagerTab::SystemInfo, "ℹ️ CPU, GPU & Hardware"),
             ];
@@ -699,6 +793,17 @@ impl TaskManager {
                 }
             }
 
+            ui.separator();
+
+            // Celsius / Fahrenheit toggle
+            let unit_label = if self.temp_fahrenheit { "🌡️ °F" } else { "🌡️ °C" };
+            if ui.button(RichText::new(unit_label).font(FontId::proportional(12.0 * s)))
+                .on_hover_text("Switch temperature display between Celsius (°C) and Fahrenheit (°F)")
+                .clicked()
+            {
+                self.temp_fahrenheit = !self.temp_fahrenheit;
+            }
+
             ui.add_space(12.0);
 
             // Toast / Signal Status Message
@@ -714,6 +819,7 @@ impl TaskManager {
         match self.tab {
             TaskManagerTab::Processes => self.render_processes_tab(ui, p, s),
             TaskManagerTab::Performance => self.render_performance_tab(ui, p, s),
+            TaskManagerTab::Thermals => self.render_thermals_tab(ui, p, s),
             TaskManagerTab::Disks => self.render_disks_tab(ui, p, s),
             TaskManagerTab::SystemInfo => self.render_system_info_tab(ui, p, s),
         }
@@ -899,6 +1005,7 @@ impl TaskManager {
     }
 
     fn render_performance_tab(&mut self, ui: &mut Ui, p: &AnimePalette, s: f32) {
+        let use_f = self.temp_fahrenheit;
         ScrollArea::vertical().show(ui, |ui| {
             // A) Summary Cards (Top Row)
             ui.horizontal_wrapped(|ui| {
@@ -915,7 +1022,7 @@ impl TaskManager {
                 }
                 if let Some(temp) = self.telemetry.cpu_details.package_temp_c {
                     let t_col = if temp > 85.0 { p.accent_red } else if temp > 70.0 { p.accent_yellow } else { p.accent_green };
-                    render_stat_card(ui, p, s, "🌡️ CPU Temp", &format!("{:.1}°C", temp), t_col);
+                    render_stat_card(ui, p, s, "🌡️ CPU Temp", &format_temp(temp, use_f), t_col);
                 }
                 render_stat_card(ui, p, s, "🧠 RAM Used", &format!("{:.1}% ({})", mem_pct, format_bytes(self.telemetry.mem_used)), p.accent_purple);
                 render_stat_card(ui, p, s, "🔄 Swap", &format!("{:.1}% ({})", swap_pct, format_bytes(self.telemetry.swap_used)), p.accent_cyan);
@@ -932,50 +1039,225 @@ impl TaskManager {
                         val_parts.push(format!("{}/{} MB", used, tot));
                     }
                     if let Some(t) = gpu.temp_c {
-                        val_parts.push(format!("{:.0}°C", t));
+                        val_parts.push(format_temp(t, use_f));
                     }
-                    let summary = if val_parts.is_empty() { gpu.driver.clone() } else { val_parts.join(" | ") };
+                    let summary = if val_parts.is_empty() {
+                        gpu.clock_mhz.map(|c| format!("{} MHz", c)).unwrap_or_else(|| gpu.driver.clone())
+                    } else {
+                        val_parts.join(" | ")
+                    };
                     render_stat_card(ui, p, s, &format!("🎮 {}", short_name), &summary, p.accent_pink);
                 }
             });
 
-            ui.add_space(10.0);
+            ui.add_space(12.0);
+            let graph_height = 120.0 * s.max(1.0);
 
-            // B) Real-time Rolling Graphs (Neko Manager 60-second telemetry)
-            let graph_height = 125.0 * s.max(1.0);
+            // B) CPU Telemetry Graphs Section
+            ui.label(RichText::new("⚡ CPU Telemetry Graphs (60s)").font(FontId::proportional(14.5 * s)).color(p.accent_pink).strong());
+            ui.add_space(4.0);
             ui.columns(2, |cols| {
-                // Left Column: CPU & Network
                 cols[0].vertical(|ui| {
                     render_sparkline_graph(
                         ui,
                         p,
                         s,
-                        "📈 CPU Utilization History (60s)",
+                        "📈 CPU Total Utilization (%)",
                         &format!("{:.1}%", self.telemetry.total_cpu_percent),
                         &self.telemetry.cpu_history,
                         100.0,
                         p.accent_pink,
                         graph_height,
                     );
+                });
 
-                    ui.add_space(8.0);
-
-                    let net_max = self.telemetry.net_rx_history.iter().copied().fold(100.0_f32, f32::max);
+                cols[1].vertical(|ui| {
+                    let cur_ghz = self.telemetry.cpu_details.cur_freq_mhz.unwrap_or(0.0) / 1000.0;
+                    let max_ghz = (self.telemetry.cpu_details.max_freq_mhz.unwrap_or(5000.0) / 1000.0).max(2.0);
                     render_sparkline_graph(
                         ui,
                         p,
                         s,
-                        "🌐 Network Download Throughput (KB/s)",
-                        &format!("{:.1} KB/s", self.telemetry.net_rx_rate),
-                        &self.telemetry.net_rx_history,
-                        net_max,
-                        p.accent_green,
+                        "🕒 CPU Average Clock Speed (GHz)",
+                        &format!("{:.2} GHz", cur_ghz),
+                        &self.telemetry.cpu_freq_history,
+                        max_ghz,
+                        p.accent_cyan,
                         graph_height,
                     );
                 });
+            });
 
-                // Right Column: Memory & Disk
-                cols[1].vertical(|ui| {
+            if let Some(cpu_temp) = self.telemetry.cpu_details.package_temp_c {
+                ui.add_space(8.0);
+                let t_col = if cpu_temp > 85.0 { p.accent_red } else if cpu_temp > 70.0 { p.accent_yellow } else { p.accent_green };
+                let temp_vals: VecDeque<f32> = if use_f {
+                    self.telemetry.cpu_temp_history.iter().map(|c| c * 9.0 / 5.0 + 32.0).collect()
+                } else {
+                    self.telemetry.cpu_temp_history.clone()
+                };
+                render_sparkline_graph(
+                    ui,
+                    p,
+                    s,
+                    "🌡️ CPU Package Temperature History (60s)",
+                    &format_temp(cpu_temp, use_f),
+                    &temp_vals,
+                    if use_f { 220.0 } else { 105.0 },
+                    t_col,
+                    graph_height * 0.9,
+                );
+            }
+
+            // C) GPU Telemetry Graphs Section (per detected GPU)
+            if !self.telemetry.gpus.is_empty() {
+                ui.add_space(12.0);
+                ui.label(RichText::new("🎮 GPU Graphics Telemetry Graphs (60s)").font(FontId::proportional(14.5 * s)).color(p.accent_cyan).strong());
+                ui.add_space(4.0);
+
+                for (idx, gpu) in self.telemetry.gpus.iter().enumerate() {
+                    let short = shorten_gpu_name(&gpu.name);
+                    let hist = self.telemetry.gpu_histories.get(&gpu.slot);
+                    let drv_ver = gpu.driver_version.as_deref().unwrap_or("active");
+
+                    egui::Frame::none()
+                        .fill(Color32::from_rgba_premultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 140))
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_cyan.r(), p.accent_cyan.g(), p.accent_cyan.b(), 55)))
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!("🎮 GPU #{}: {} [{} {}]", idx, gpu.name, gpu.driver, drv_ver))
+                                    .font(FontId::proportional(13.0 * s))
+                                    .color(p.accent_cyan)
+                                    .strong(),
+                            );
+                            ui.add_space(4.0);
+
+                            let empty_q = VecDeque::from(vec![0.0; 60]);
+                            let util_q = hist.map(|h| &h.util_history).unwrap_or(&empty_q);
+                            let vram_q = hist.map(|h| &h.vram_history).unwrap_or(&empty_q);
+                            let temp_q = hist.map(|h| &h.temp_history).unwrap_or(&empty_q);
+                            let clk_q = hist.map(|h| &h.clock_history).unwrap_or(&empty_q);
+
+                            let has_util = gpu.utilization_pct.is_some();
+                            let has_vram = gpu.vram_total_mb.is_some();
+                            let has_temp = gpu.temp_c.is_some();
+                            let has_clk = gpu.clock_mhz.is_some();
+
+                            ui.columns(2, |cols| {
+                                cols[0].vertical(|ui| {
+                                    if has_util {
+                                        render_sparkline_graph(
+                                            ui,
+                                            p,
+                                            s,
+                                            &format!("⚡ {} Load (%)", short),
+                                            &format!("{:.0}%", gpu.utilization_pct.unwrap_or(0.0)),
+                                            util_q,
+                                            100.0,
+                                            p.accent_pink,
+                                            graph_height,
+                                        );
+                                    } else if has_clk {
+                                        let clk_max = (gpu.clock_max_mhz.unwrap_or(2000) as f32).max(500.0);
+                                        render_sparkline_graph(
+                                            ui,
+                                            p,
+                                            s,
+                                            &format!("🕒 {} Core Clock (MHz)", short),
+                                            &format!("{} MHz", gpu.clock_mhz.unwrap_or(0)),
+                                            clk_q,
+                                            clk_max,
+                                            p.accent_cyan,
+                                            graph_height,
+                                        );
+                                    } else {
+                                        render_sparkline_graph(
+                                            ui,
+                                            p,
+                                            s,
+                                            &format!("🎮 {} Active Status", short),
+                                            &gpu.driver,
+                                            util_q,
+                                            100.0,
+                                            p.accent_cyan,
+                                            graph_height,
+                                        );
+                                    }
+
+                                    if has_temp {
+                                        ui.add_space(6.0);
+                                        let gt = gpu.temp_c.unwrap_or(0.0);
+                                        let t_col = if gt > 83.0 { p.accent_red } else if gt > 70.0 { p.accent_yellow } else { p.accent_green };
+                                        let gtemp_vals: VecDeque<f32> = if use_f {
+                                            temp_q.iter().map(|c| c * 9.0 / 5.0 + 32.0).collect()
+                                        } else {
+                                            temp_q.clone()
+                                        };
+                                        render_sparkline_graph(
+                                            ui,
+                                            p,
+                                            s,
+                                            &format!("🌡️ {} Temperature", short),
+                                            &format_temp(gt, use_f),
+                                            &gtemp_vals,
+                                            if use_f { 220.0 } else { 100.0 },
+                                            t_col,
+                                            graph_height,
+                                        );
+                                    }
+                                });
+
+                                cols[1].vertical(|ui| {
+                                    if has_vram {
+                                        let tot_mb = gpu.vram_total_mb.unwrap_or(1).max(1) as f32;
+                                        let used_mb = gpu.vram_used_mb.unwrap_or(0);
+                                        render_sparkline_graph(
+                                            ui,
+                                            p,
+                                            s,
+                                            &format!("🎞️ {} VRAM Usage", short),
+                                            &format!("{} / {} MB", used_mb, tot_mb as u64),
+                                            vram_q,
+                                            tot_mb,
+                                            p.accent_purple,
+                                            graph_height,
+                                        );
+                                    }
+
+                                    if has_util && has_clk {
+                                        if has_vram {
+                                            ui.add_space(6.0);
+                                        }
+                                        let clk_max = clk_q.iter().copied().fold(gpu.clock_max_mhz.unwrap_or(2500) as f32, f32::max).max(500.0);
+                                        render_sparkline_graph(
+                                            ui,
+                                            p,
+                                            s,
+                                            &format!("🕒 {} Core Clock (MHz)", short),
+                                            &format!("{} MHz", gpu.clock_mhz.unwrap_or(0)),
+                                            clk_q,
+                                            clk_max,
+                                            p.accent_yellow,
+                                            graph_height,
+                                        );
+                                    }
+                                });
+                            });
+                        });
+                    ui.add_space(6.0);
+                }
+            }
+
+            ui.add_space(8.0);
+
+            // D) Memory, Network & Disk I/O Graphs
+            ui.label(RichText::new("🧠 Memory, 🌐 Network & 💾 Disk I/O Graphs (60s)").font(FontId::proportional(14.5 * s)).color(p.accent_purple).strong());
+            ui.add_space(4.0);
+
+            ui.columns(2, |cols| {
+                cols[0].vertical(|ui| {
                     let mem_pct = (self.telemetry.mem_used as f32 / self.telemetry.mem_total as f32 * 100.0).clamp(0.0, 100.0);
                     render_sparkline_graph(
                         ui,
@@ -991,16 +1273,61 @@ impl TaskManager {
 
                     ui.add_space(8.0);
 
-                    let disk_max = self.telemetry.disk_read_history.iter().copied().fold(100.0_f32, f32::max);
+                    let net_rx_max = self.telemetry.net_rx_history.iter().copied().fold(100.0_f32, f32::max);
                     render_sparkline_graph(
                         ui,
                         p,
                         s,
-                        "💾 Disk Read Throughput (KB/s)",
+                        "🌐 Network Download RX (KB/s)",
+                        &format!("{:.1} KB/s", self.telemetry.net_rx_rate),
+                        &self.telemetry.net_rx_history,
+                        net_rx_max,
+                        p.accent_green,
+                        graph_height,
+                    );
+
+                    ui.add_space(8.0);
+
+                    let disk_r_max = self.telemetry.disk_read_history.iter().copied().fold(100.0_f32, f32::max);
+                    render_sparkline_graph(
+                        ui,
+                        p,
+                        s,
+                        "📖 Disk Read Throughput (KB/s)",
                         &format!("{:.1} KB/s", self.telemetry.disk_read_rate),
                         &self.telemetry.disk_read_history,
-                        disk_max,
+                        disk_r_max,
                         p.accent_cyan,
+                        graph_height,
+                    );
+                });
+
+                cols[1].vertical(|ui| {
+                    let net_tx_max = self.telemetry.net_tx_history.iter().copied().fold(100.0_f32, f32::max);
+                    render_sparkline_graph(
+                        ui,
+                        p,
+                        s,
+                        "🌐 Network Upload TX (KB/s)",
+                        &format!("{:.1} KB/s", self.telemetry.net_tx_rate),
+                        &self.telemetry.net_tx_history,
+                        net_tx_max,
+                        p.accent_yellow,
+                        graph_height,
+                    );
+
+                    ui.add_space(8.0);
+
+                    let disk_w_max = self.telemetry.disk_write_history.iter().copied().fold(100.0_f32, f32::max);
+                    render_sparkline_graph(
+                        ui,
+                        p,
+                        s,
+                        "✍ Disk Write Throughput (KB/s)",
+                        &format!("{:.1} KB/s", self.telemetry.disk_write_rate),
+                        &self.telemetry.disk_write_history,
+                        disk_w_max,
+                        p.accent_pink,
                         graph_height,
                     );
                 });
@@ -1008,7 +1335,7 @@ impl TaskManager {
 
             ui.add_space(12.0);
 
-            // C) Per-Core CPU Gauges
+            // E) Per-Core CPU Gauges
             ui.label(RichText::new("⚡ Per-Core Logical Processor Utilization").font(FontId::proportional(14.0 * s)).color(p.accent_cyan).strong());
             ui.add_space(4.0);
 
@@ -1033,6 +1360,304 @@ impl TaskManager {
                         });
                         ui.add(ProgressBar::new(usage / 100.0).fill(bar_color).desired_height(6.0));
                     });
+                }
+            });
+        });
+    }
+
+    fn render_thermals_tab(&mut self, ui: &mut Ui, p: &AnimePalette, s: f32) {
+        let use_f = self.temp_fahrenheit;
+        ScrollArea::vertical().show(ui, |ui| {
+            // 1. Overall Thermal Health Banner
+            let hottest_c = self
+                .telemetry
+                .sensors
+                .iter()
+                .map(|sr| sr.value_c)
+                .chain(self.telemetry.gpus.iter().filter_map(|g| g.temp_c))
+                .fold(0.0_f32, f32::max);
+
+            let (status_badge, status_color, masc_advice) = if hottest_c >= 85.0 {
+                (
+                    "💥 CRITICAL HEAT ALERT",
+                    p.accent_red,
+                    "🔥 Your system is running VERY hot! Check the Heatup Culprits list below and pause/terminate heavy processes!",
+                )
+            } else if hottest_c >= 72.0 {
+                (
+                    "🔥 HEATING UP",
+                    p.accent_yellow,
+                    "🌡️ Elevated temperatures detected! Active workloads below are pushing CPU/GPU heat.",
+                )
+            } else if hottest_c >= 55.0 {
+                (
+                    "🌤️ WARM & ACTIVE",
+                    p.accent_cyan,
+                    "⚡ Normal active workload temperatures. Cooling fans and airflow look healthy!",
+                )
+            } else {
+                (
+                    "❄️ COOL & QUIET",
+                    p.accent_green,
+                    "🌸 (✿◠‿◠) Everything is running cool and breezy nya~",
+                )
+            };
+
+            egui::Frame::none()
+                .fill(p.bg_card)
+                .rounding(Rounding::same(8.0))
+                .inner_margin(egui::Margin::symmetric(14.0, 10.0))
+                .stroke(Stroke::new(1.5_f32, status_color))
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(status_badge).font(FontId::proportional(15.5 * s)).color(status_color).strong());
+                        ui.separator();
+                        ui.label(RichText::new(format!("Peak Sensor: {}", format_temp(hottest_c, use_f))).font(FontId::monospace(14.0 * s)).color(status_color).strong());
+                        if let Some(cpu_t) = self.telemetry.cpu_details.package_temp_c {
+                            ui.separator();
+                            ui.label(RichText::new(format!("CPU Package: {}", format_temp(cpu_t, use_f))).font(FontId::monospace(13.5 * s)).color(p.accent_pink));
+                        }
+                        for gpu in &self.telemetry.gpus {
+                            if let Some(gt) = gpu.temp_c {
+                                ui.separator();
+                                ui.label(RichText::new(format!("{}: {}", shorten_gpu_name(&gpu.name), format_temp(gt, use_f))).font(FontId::monospace(13.5 * s)).color(p.accent_cyan));
+                            }
+                        }
+                    });
+                    ui.add_space(4.0);
+                    ui.colored_label(p.text_muted, masc_advice);
+                });
+
+            ui.add_space(10.0);
+
+            // 2. Live Temperature Trend Graphs
+            let graph_height = 115.0 * s.max(1.0);
+            ui.label(RichText::new("📈 Live Temperature Trends (60s)").font(FontId::proportional(14.5 * s)).color(p.accent_cyan).strong());
+            ui.add_space(4.0);
+
+            ui.columns(2, |cols| {
+                cols[0].vertical(|ui| {
+                    let cpu_t = self.telemetry.cpu_details.package_temp_c.unwrap_or(hottest_c);
+                    let vals: VecDeque<f32> = if use_f {
+                        self.telemetry.cpu_temp_history.iter().map(|c| c * 9.0 / 5.0 + 32.0).collect()
+                    } else {
+                        self.telemetry.cpu_temp_history.clone()
+                    };
+                    render_sparkline_graph(
+                        ui,
+                        p,
+                        s,
+                        "🌡️ CPU Package Temp",
+                        &format_temp(cpu_t, use_f),
+                        &vals,
+                        if use_f { 220.0 } else { 105.0 },
+                        p.accent_pink,
+                        graph_height,
+                    );
+                });
+
+                cols[1].vertical(|ui| {
+                    let vals: VecDeque<f32> = if use_f {
+                        self.telemetry.hottest_temp_history.iter().map(|c| c * 9.0 / 5.0 + 32.0).collect()
+                    } else {
+                        self.telemetry.hottest_temp_history.clone()
+                    };
+                    render_sparkline_graph(
+                        ui,
+                        p,
+                        s,
+                        "🔥 Peak System Temperature",
+                        &format_temp(hottest_c, use_f),
+                        &vals,
+                        if use_f { 220.0 } else { 105.0 },
+                        p.accent_red,
+                        graph_height,
+                    );
+                });
+            });
+
+            // GPU Temp graphs row if any GPU reports temperature
+            let gpus_with_temp: Vec<_> = self.telemetry.gpus.iter().filter(|g| g.temp_c.is_some()).cloned().collect();
+            if !gpus_with_temp.is_empty() {
+                ui.add_space(8.0);
+                for gpu in gpus_with_temp {
+                    let gt = gpu.temp_c.unwrap_or(0.0);
+                    let empty_q = VecDeque::from(vec![0.0; 60]);
+                    let raw_q = self.telemetry.gpu_histories.get(&gpu.slot).map(|h| &h.temp_history).unwrap_or(&empty_q);
+                    let vals: VecDeque<f32> = if use_f {
+                        raw_q.iter().map(|c| c * 9.0 / 5.0 + 32.0).collect()
+                    } else {
+                        raw_q.clone()
+                    };
+                    render_sparkline_graph(
+                        ui,
+                        p,
+                        s,
+                        &format!("🎮 {} Temp", shorten_gpu_name(&gpu.name)),
+                        &format_temp(gt, use_f),
+                        &vals,
+                        if use_f { 220.0 } else { 100.0 },
+                        p.accent_yellow,
+                        graph_height,
+                    );
+                    ui.add_space(6.0);
+                }
+            }
+
+            ui.add_space(12.0);
+
+            // 3. HEATUP CULPRIT FINDER (Processes / Apps causing system heatup)
+            ui.label(RichText::new("🔥 Processes & Apps Causing System Heatup (Ranked by Thermal Impact)").font(FontId::proportional(14.5 * s)).color(p.accent_red).strong());
+            ui.colored_label(p.text_muted, "Combines sustained CPU load (moving average), active GPU compute/render load, and active running threads.");
+            ui.add_space(6.0);
+
+            struct HeatCulprit {
+                pid: u32,
+                name: String,
+                user: String,
+                cpu_now: f32,
+                cpu_ema: f32,
+                gpu_sm: f32,
+                threads: u32,
+                heat_score: f32,
+                reason: String,
+            }
+
+            let mut culprits: Vec<HeatCulprit> = self
+                .processes
+                .iter()
+                .filter_map(|proc| {
+                    let ema = self.proc_heat_ema.get(&proc.pid).copied().unwrap_or(proc.cpu_percent);
+                    let (gpu_sm, gpu_mem) = self.telemetry.proc_gpu_load.get(&proc.pid).copied().unwrap_or((0.0, 0.0));
+                    let run_bonus = if proc.state == ProcessState::Running { 3.0 } else { 0.0 };
+                    let heat_score = (ema * 0.7 + proc.cpu_percent * 0.3) + (gpu_sm * 1.2) + (gpu_mem * 0.3) + run_bonus;
+
+                    if heat_score < 2.0 && proc.cpu_percent < 1.0 && gpu_sm < 1.0 {
+                        return None;
+                    }
+
+                    let reason = if gpu_sm >= 10.0 && ema >= 15.0 {
+                        format!("🔥🎮 Dual CPU+GPU Burn (CPU {:.1}% | GPU {:.0}%)", ema, gpu_sm)
+                    } else if gpu_sm >= 10.0 {
+                        format!("🎮 Heavy GPU Workload (SM {:.0}% | Mem {:.0}%)", gpu_sm, gpu_mem)
+                    } else if ema >= 40.0 {
+                        format!("🔥 High Sustained CPU Burn ({:.1}% avg, {} threads)", ema, proc.threads)
+                    } else if ema >= 12.0 {
+                        format!("🌡️ Moderate CPU Heat Load ({:.1}% avg)", ema)
+                    } else {
+                        format!("⚡ Active Execution ({:.1}% CPU)", proc.cpu_percent)
+                    };
+
+                    Some(HeatCulprit {
+                        pid: proc.pid,
+                        name: proc.name.clone(),
+                        user: proc.user.clone(),
+                        cpu_now: proc.cpu_percent,
+                        cpu_ema: ema,
+                        gpu_sm,
+                        threads: proc.threads,
+                        heat_score,
+                        reason,
+                    })
+                })
+                .collect();
+
+            culprits.sort_by(|a, b| b.heat_score.partial_cmp(&a.heat_score).unwrap_or(std::cmp::Ordering::Equal));
+
+            let mut action_to_send: Option<(u32, i32, &'static str)> = None;
+
+            if culprits.is_empty() {
+                egui::Frame::none()
+                    .fill(p.bg_card)
+                    .rounding(Rounding::same(8.0))
+                    .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.colored_label(p.accent_green, "❄️ No heavy heat-generating apps detected right now! All processes are mostly idle nya~");
+                    });
+            } else {
+                for (rank, c) in culprits.iter().take(12).enumerate() {
+                    let severity_col = if c.heat_score >= 50.0 {
+                        p.accent_red
+                    } else if c.heat_score >= 15.0 {
+                        p.accent_yellow
+                    } else {
+                        p.accent_cyan
+                    };
+
+                    egui::Frame::none()
+                        .fill(p.bg_card)
+                        .rounding(Rounding::same(8.0))
+                        .inner_margin(egui::Margin::symmetric(12.0, 8.0))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(severity_col.r(), severity_col.g(), severity_col.b(), 80)))
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label(RichText::new(format!("#{} {}", rank + 1, c.name)).font(FontId::proportional(13.5 * s)).color(severity_col).strong());
+                                ui.label(RichText::new(format!("(PID {} | User: {})", c.pid, c.user)).font(FontId::monospace(11.5 * s)).color(p.text_muted));
+
+                                ui.separator();
+                                ui.colored_label(severity_col, RichText::new(&c.reason).font(FontId::proportional(12.0 * s)));
+
+                                if c.gpu_sm > 0.0 || c.cpu_now > 0.0 {
+                                    ui.separator();
+                                    ui.label(
+                                        RichText::new(format!("Now: {:.1}% CPU | Sustained: {:.1}% | Thr: {}", c.cpu_now, c.cpu_ema, c.threads))
+                                            .font(FontId::monospace(11.5 * s))
+                                            .color(p.text_primary),
+                                    );
+                                }
+
+                                ui.separator();
+                                if ui.button("⏸ Pause").on_hover_text("Temporarily pause process (SIGSTOP)").clicked() {
+                                    action_to_send = Some((c.pid, 19, "SIGSTOP (19)"));
+                                }
+                                if ui.button("🛑 End Task").on_hover_text("Gracefully terminate process (SIGTERM)").clicked() {
+                                    action_to_send = Some((c.pid, 15, "SIGTERM (15)"));
+                                }
+                                if ui.button("🔥 Force Kill").on_hover_text("Force kill runaway heat process (SIGKILL)").clicked() {
+                                    action_to_send = Some((c.pid, 9, "SIGKILL (9)"));
+                                }
+                            });
+                        });
+                    ui.add_space(4.0);
+                }
+            }
+
+            if let Some((pid, sig, sig_name)) = action_to_send {
+                self.send_signal_to_process(pid, sig, sig_name);
+            }
+
+            ui.add_space(12.0);
+
+            // 4. Cooling Fans & Hardware Sensor Gauges
+            if !self.telemetry.fans.is_empty() {
+                render_hardware_section(ui, p, s, "💨 Cooling Fan Speeds (RPM)", p.accent_cyan, |ui| {
+                    for fan in &self.telemetry.fans {
+                        render_spec_row(ui, p, &format!("[{}] {}", fan.chip, fan.label), &format!("{} RPM", fan.rpm), p.accent_cyan);
+                    }
+                });
+            }
+
+            render_hardware_section(ui, p, s, "🌡️ All System Temperature Sensors", p.accent_yellow, |ui| {
+                if self.telemetry.sensors.is_empty() {
+                    ui.colored_label(p.text_muted, "No hardware sensors found in /sys/class/hwmon.");
+                } else {
+                    for sensor in &self.telemetry.sensors {
+                        let col = if sensor.value_c >= 82.0 {
+                            p.accent_red
+                        } else if sensor.value_c >= 68.0 {
+                            p.accent_yellow
+                        } else {
+                            p.accent_green
+                        };
+                        let crit_str = sensor.crit_c.map(|c| format!(" (Crit: {})", format_temp(c, use_f))).unwrap_or_default();
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(p.text_muted, format!("[{}] {}:", sensor.chip, sensor.label));
+                            ui.colored_label(col, RichText::new(format!("{}{}", format_temp(sensor.value_c, use_f), crit_str)).strong());
+                        });
+                        let frac = (sensor.value_c / sensor.crit_c.unwrap_or(105.0).max(1.0)).clamp(0.0, 1.0);
+                        ui.add(ProgressBar::new(frac).fill(col).desired_height(5.0));
+                        ui.add_space(3.0);
+                    }
                 }
             });
         });
@@ -1719,7 +2344,10 @@ fn detect_gpus_initial() -> Vec<GpuInfo> {
 
             let temp_c = read_gpu_hwmon_temp(&dev_dir);
 
-            let clock_mhz = read_trimmed(&entry.path().join("gt_cur_freq_mhz"))
+            let clock_mhz = read_trimmed(&entry.path().join("gt_act_freq_mhz"))
+                .or_else(|| read_trimmed(&entry.path().join("gt_cur_freq_mhz")))
+                .and_then(|s| s.parse::<u32>().ok());
+            let clock_max_mhz = read_trimmed(&entry.path().join("gt_max_freq_mhz"))
                 .and_then(|s| s.parse::<u32>().ok());
 
             gpus.push(GpuInfo {
@@ -1733,6 +2361,7 @@ fn detect_gpus_initial() -> Vec<GpuInfo> {
                 utilization_pct,
                 temp_c,
                 clock_mhz,
+                clock_max_mhz,
             });
         }
     }
@@ -1752,7 +2381,9 @@ fn read_gpu_hwmon_temp(dev_dir: &Path) -> Option<f32> {
     None
 }
 
-fn refresh_gpu_live_metrics(gpus: &mut Vec<GpuInfo>) {
+fn refresh_gpu_live_metrics(gpus: &mut Vec<GpuInfo>) -> HashMap<u32, (f32, f32)> {
+    let mut proc_gpu_load: HashMap<u32, (f32, f32)> = HashMap::new();
+
     // 1. Sysfs metrics (AMD & Intel)
     if let Ok(entries) = fs::read_dir("/sys/class/drm") {
         for entry in entries.flatten() {
@@ -1776,7 +2407,10 @@ fn refresh_gpu_live_metrics(gpus: &mut Vec<GpuInfo>) {
                 if let Some(busy) = read_trimmed(&dev_dir.join("gpu_busy_percent")).and_then(|s| s.parse::<f32>().ok()) {
                     gpu.utilization_pct = Some(busy);
                 }
-                if let Some(clk) = read_trimmed(&entry.path().join("gt_cur_freq_mhz")).and_then(|s| s.parse::<u32>().ok()) {
+                if let Some(clk) = read_trimmed(&entry.path().join("gt_act_freq_mhz"))
+                    .or_else(|| read_trimmed(&entry.path().join("gt_cur_freq_mhz")))
+                    .and_then(|s| s.parse::<u32>().ok())
+                {
                     gpu.clock_mhz = Some(clk);
                 }
                 if let Some(t) = read_gpu_hwmon_temp(&dev_dir) {
@@ -1791,7 +2425,7 @@ fn refresh_gpu_live_metrics(gpus: &mut Vec<GpuInfo>) {
     if has_nvidia {
         if let Ok(out) = Command::new("nvidia-smi")
             .args(&[
-                "--query-gpu=pci.bus_id,name,driver_version,memory.total,memory.used,utilization.gpu,temperature.gpu,clocks.current.graphics",
+                "--query-gpu=pci.bus_id,name,driver_version,memory.total,memory.used,utilization.gpu,temperature.gpu,clocks.current.graphics,clocks.max.graphics",
                 "--format=csv,noheader,nounits",
             ])
             .output()
@@ -1800,7 +2434,7 @@ fn refresh_gpu_live_metrics(gpus: &mut Vec<GpuInfo>) {
                 let text = String::from_utf8_lossy(&out.stdout);
                 for line in text.lines() {
                     let cols: Vec<&str> = line.split(',').map(|c| c.trim()).collect();
-                    if cols.len() >= 8 {
+                    if cols.len() >= 9 {
                         let bus_id = cols[0].to_lowercase();
                         let target = gpus.iter_mut().find(|g| {
                             let s = g.slot.to_lowercase();
@@ -1828,12 +2462,41 @@ fn refresh_gpu_live_metrics(gpus: &mut Vec<GpuInfo>) {
                             if let Ok(clk) = cols[7].parse::<u32>() {
                                 gpu.clock_mhz = Some(clk);
                             }
+                            if let Ok(max_clk) = cols[8].parse::<u32>() {
+                                gpu.clock_max_mhz = Some(max_clk);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Query active GPU processes causing GPU load & heat (nvidia-smi pmon -c 1)
+        if let Ok(out) = Command::new("nvidia-smi").args(&["pmon", "-c", "1"]).output() {
+            if out.status.success() {
+                let text = String::from_utf8_lossy(&out.stdout);
+                for line in text.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() || trimmed.starts_with('#') {
+                        continue;
+                    }
+                    let cols: Vec<&str> = trimmed.split_whitespace().collect();
+                    // Format: gpu pid type sm mem enc dec jpg ofa command
+                    if cols.len() >= 5 {
+                        if let Ok(pid) = cols[1].parse::<u32>() {
+                            let sm = cols[3].parse::<f32>().unwrap_or(0.0);
+                            let mem = cols[4].parse::<f32>().unwrap_or(0.0);
+                            let entry = proc_gpu_load.entry(pid).or_insert((0.0, 0.0));
+                            entry.0 = entry.0.max(sm);
+                            entry.1 = entry.1.max(mem);
                         }
                     }
                 }
             }
         }
     }
+
+    proc_gpu_load
 }
 
 fn read_board_info() -> BoardInfo {
@@ -2119,6 +2782,55 @@ fn extract_cpu_package_temp(sensors: &[SensorReading]) -> Option<f32> {
         }
     }
     None
+}
+
+fn read_hwmon_fans() -> Vec<FanReading> {
+    let mut fans = Vec::new();
+    if let Ok(entries) = fs::read_dir("/sys/class/hwmon") {
+        let mut dirs: Vec<_> = entries.flatten().collect();
+        dirs.sort_by_key(|e| e.file_name());
+
+        for entry in dirs {
+            let p = entry.path();
+            let chip = read_trimmed(&p.join("name")).unwrap_or_else(|| entry.file_name().to_string_lossy().to_string());
+            if let Ok(files) = fs::read_dir(&p) {
+                let mut fan_files: Vec<_> = files
+                    .flatten()
+                    .filter_map(|f| {
+                        let name = f.file_name().to_string_lossy().to_string();
+                        if name.starts_with("fan") && name.ends_with("_input") {
+                            Some(name)
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                fan_files.sort();
+
+                for ffile in fan_files {
+                    let prefix = ffile.trim_end_matches("_input");
+                    if let Some(rpm) = read_trimmed(&p.join(&ffile)).and_then(|s| s.parse::<u32>().ok()) {
+                        let label = read_trimmed(&p.join(format!("{}_label", prefix)))
+                            .unwrap_or_else(|| prefix.to_string());
+                        fans.push(FanReading {
+                            chip: chip.clone(),
+                            label,
+                            rpm,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    fans
+}
+
+pub fn format_temp(temp_c: f32, fahrenheit: bool) -> String {
+    if fahrenheit {
+        format!("{:.1}°F", temp_c * 9.0 / 5.0 + 32.0)
+    } else {
+        format!("{:.1}°C", temp_c)
+    }
 }
 
 fn load_user_map() -> HashMap<u32, String> {
@@ -2512,5 +3224,12 @@ mod tests {
             shorten_gpu_name("NVIDIA GeForce RTX 3050 6GB Laptop GPU"),
             "RTX 3050 6GB"
         );
+    }
+
+    #[test]
+    fn test_format_temp() {
+        assert_eq!(format_temp(0.0, false), "0.0°C");
+        assert_eq!(format_temp(100.0, true), "212.0°F");
+        assert_eq!(format_temp(50.5, false), "50.5°C");
     }
 }
