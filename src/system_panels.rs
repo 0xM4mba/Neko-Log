@@ -204,7 +204,7 @@ impl StartupAppsState {
                     .inner_margin(egui::Margin::symmetric(12.0, 8.0))
                     .stroke(Stroke::new(
                         1.0_f32,
-                        Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), 70),
+                        Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 70),
                     ))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
@@ -444,7 +444,7 @@ pub fn render_users_tab(
                 .inner_margin(egui::Margin::symmetric(12.0, 9.0))
                 .stroke(Stroke::new(
                     1.0_f32,
-                    Color32::from_rgba_premultiplied(border.r(), border.g(), border.b(), 80),
+                    Color32::from_rgba_unmultiplied(border.r(), border.g(), border.b(), 80),
                 ))
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -742,7 +742,7 @@ impl ServicesState {
                     .inner_margin(egui::Margin::symmetric(12.0, 6.0))
                     .stroke(Stroke::new(
                         1.0_f32,
-                        Color32::from_rgba_premultiplied(col.r(), col.g(), col.b(), 55),
+                        Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 55),
                     ))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {

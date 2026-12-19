@@ -78,7 +78,7 @@ impl LogLevel {
     #[allow(dead_code)]
     pub fn bg_color(&self, p: &AnimePalette) -> Color32 {
         let c = self.color(p);
-        Color32::from_rgba_premultiplied(c.r(), c.g(), c.b(), 35)
+        Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), 35)
     }
 }
 

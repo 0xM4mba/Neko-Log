@@ -1177,9 +1177,9 @@ impl eframe::App for NekoLogApp {
                         ui.horizontal_wrapped(|ui| {
                             let render_kpi = |ui: &mut egui::Ui, label: &str, val: String, color: Color32| {
                                 egui::Frame::none()
-                                    .fill(Color32::from_rgba_premultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 230))
+                                    .fill(Color32::from_rgba_unmultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 230))
                                     .rounding(Rounding::same(8.0))
-                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(color.r(), color.g(), color.b(), 120)))
+                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 120)))
                                     .inner_margin(egui::Margin::symmetric(10.0, 5.0))
                                     .show(ui, |ui| {
                                         ui.horizontal(|ui| {
@@ -1225,9 +1225,9 @@ impl eframe::App for NekoLogApp {
 
                         // B) Futuristic Search & Control HUD Bar
                         egui::Frame::none()
-                            .fill(Color32::from_rgba_premultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 210))
+                            .fill(Color32::from_rgba_unmultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 210))
                             .rounding(Rounding::same(8.0))
-                            .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 80)))
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 80)))
                             .inner_margin(egui::Margin::symmetric(10.0, 6.0))
                             .show(ui, |ui| {
                                 ui.horizontal_wrapped(|ui| {
@@ -1319,17 +1319,17 @@ impl eframe::App for NekoLogApp {
 
                                     // Translucent cyber-glass card fill
                                     let base_bg = if is_selected {
-                                        Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 52)
+                                        Color32::from_rgba_unmultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 52)
                                     } else if row_resp.hovered() {
                                         p.bg_card_hover
                                     } else if matches!(entry.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal) {
-                                        Color32::from_rgba_premultiplied(255, 55, 85, 34)
+                                        Color32::from_rgba_unmultiplied(255, 55, 85, 34)
                                     } else if entry.level == LogLevel::Warn {
-                                        Color32::from_rgba_premultiplied(255, 200, 60, 24)
+                                        Color32::from_rgba_unmultiplied(255, 200, 60, 24)
                                     } else if row_idx % 2 == 0 {
-                                        Color32::from_rgba_premultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 145)
+                                        Color32::from_rgba_unmultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 145)
                                     } else {
-                                        Color32::from_rgba_premultiplied(p.bg_panel.r(), p.bg_panel.g(), p.bg_panel.b(), 110)
+                                        Color32::from_rgba_unmultiplied(p.bg_panel.r(), p.bg_panel.g(), p.bg_panel.b(), 110)
                                     };
 
                                     row_painter.rect_filled(card_rect, Rounding::same(6.0), base_bg);
@@ -1338,7 +1338,7 @@ impl eframe::App for NekoLogApp {
                                     if is_selected {
                                         row_painter.rect_stroke(card_rect, Rounding::same(6.0), Stroke::new(1.5_f32, p.accent_pink));
                                     } else if row_resp.hovered() {
-                                        row_painter.rect_stroke(card_rect, Rounding::same(6.0), Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(level_color.r(), level_color.g(), level_color.b(), 130)));
+                                        row_painter.rect_stroke(card_rect, Rounding::same(6.0), Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(level_color.r(), level_color.g(), level_color.b(), 130)));
                                     }
 
                                     // Left glowing neon severity stripe
@@ -1367,12 +1367,12 @@ impl eframe::App for NekoLogApp {
                                     row_painter.rect_filled(
                                         pill_rect,
                                         Rounding::same(9.0),
-                                        Color32::from_rgba_premultiplied(level_color.r(), level_color.g(), level_color.b(), 42),
+                                        Color32::from_rgba_unmultiplied(level_color.r(), level_color.g(), level_color.b(), 42),
                                     );
                                     row_painter.rect_stroke(
                                         pill_rect,
                                         Rounding::same(9.0),
-                                        Stroke::new(0.8_f32, Color32::from_rgba_premultiplied(level_color.r(), level_color.g(), level_color.b(), 130)),
+                                        Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(level_color.r(), level_color.g(), level_color.b(), 130)),
                                     );
                                     row_painter.text(
                                         pill_rect.center(),
@@ -1414,7 +1414,12 @@ impl eframe::App for NekoLogApp {
                                     row_painter.rect_filled(
                                         svc_pill,
                                         Rounding::same(5.0),
-                                        Color32::from_rgba_premultiplied(svc_color.r(), svc_color.g(), svc_color.b(), 22),
+                                        Color32::from_rgba_unmultiplied(svc_color.r(), svc_color.g(), svc_color.b(), 26),
+                                    );
+                                    row_painter.rect_stroke(
+                                        svc_pill,
+                                        Rounding::same(5.0),
+                                        Stroke::new(0.6_f32, Color32::from_rgba_unmultiplied(svc_color.r(), svc_color.g(), svc_color.b(), 85)),
                                     );
                                     row_painter.text(
                                         Pos2::new(svc_pill.left() + 6.0, y),

@@ -179,7 +179,7 @@ impl AnimeMascot {
             rect,
             Rounding::same(12.0),
             card_bg,
-            Stroke::new(1.5_f32, Color32::from_rgba_premultiplied(glow_color.r(), glow_color.g(), glow_color.b(), 100)),
+            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(glow_color.r(), glow_color.g(), glow_color.b(), 100)),
         );
 
         let mascot_center = Pos2::new(rect.left() + 55.0, rect.center().y + 12.0);
@@ -204,7 +204,7 @@ impl AnimeMascot {
         // 3. Aura / Halo (Pulse)
         let pulse = (t * 3.0).sin() * 3.0;
         let aura_radius = 42.0 + pulse;
-        let aura_color = Color32::from_rgba_premultiplied(glow_color.r(), glow_color.g(), glow_color.b(), 25);
+        let aura_color = Color32::from_rgba_unmultiplied(glow_color.r(), glow_color.g(), glow_color.b(), 25);
         painter.circle_filled(mascot_center, aura_radius, aura_color);
 
         // 4. Cat Ears
@@ -290,7 +290,7 @@ impl AnimeMascot {
 
         // 6. Blushing Cheeks
         let blush_alpha = if mood == MascotMood::Loved { 180 } else { 110 };
-        let blush_color = Color32::from_rgba_premultiplied(255, 120, 150, blush_alpha);
+        let blush_color = Color32::from_rgba_unmultiplied(255, 120, 150, blush_alpha);
         painter.circle_filled(Pos2::new(mascot_center.x - 17.0, mascot_center.y + 6.0), 5.5, blush_color);
         painter.circle_filled(Pos2::new(mascot_center.x + 17.0, mascot_center.y + 6.0), 5.5, blush_color);
 
@@ -436,8 +436,8 @@ impl AnimeMascot {
         painter.rect(
             bubble_rect,
             Rounding::same(10.0),
-            Color32::from_rgba_premultiplied(p.bg_dark.r(), p.bg_dark.g(), p.bg_dark.b(), 220),
-            Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(glow_color.r(), glow_color.g(), glow_color.b(), 180)),
+            Color32::from_rgba_unmultiplied(p.bg_dark.r(), p.bg_dark.g(), p.bg_dark.b(), 220),
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(glow_color.r(), glow_color.g(), glow_color.b(), 180)),
         );
 
         // Speech bubble beak pointing to mascot
@@ -448,7 +448,7 @@ impl AnimeMascot {
         ];
         painter.add(Shape::convex_polygon(
             beak,
-            Color32::from_rgba_premultiplied(p.bg_dark.r(), p.bg_dark.g(), p.bg_dark.b(), 220),
+            Color32::from_rgba_unmultiplied(p.bg_dark.r(), p.bg_dark.g(), p.bg_dark.b(), 220),
             Stroke::NONE,
         ));
 
@@ -477,7 +477,7 @@ impl AnimeMascot {
             let hp = heart.pos;
             let s = heart.size;
             let a = (heart.alpha * 255.0) as u8;
-            let heart_color = Color32::from_rgba_premultiplied(255, 105, 180, a);
+            let heart_color = Color32::from_rgba_unmultiplied(255, 105, 180, a);
 
             // Draw cute heart glyph or vector
             painter.text(

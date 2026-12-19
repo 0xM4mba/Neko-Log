@@ -57,7 +57,7 @@ jobs:
 
           TAG_NAME="${{ github.ref_name }}"
           if [ -z "$TAG_NAME" ]; then
-            TAG_NAME="v2.0.0"
+            TAG_NAME="v2.0.1"
           fi
 
           echo "Packaging neko-log-${TAG_NAME}.AppImage..."
@@ -72,27 +72,15 @@ jobs:
           files: |
             neko-log-${{ github.ref_name }}.AppImage
             neko-log-v1.AppImage
-          name: Release ${{ github.ref_name }}
+          name: Error Fix Release ${{ github.ref_name }}
           body: |
-            🌸 **NekoLog (ログニャン) - Futuristic Anime Linux Log Viewer & Neko Manager**
+            🛠️ **NekoLog & Neko Manager ${{ github.ref_name }} — Error Fix Release**
             
-            ### ✨ What's New in ${{ github.ref_name }}:
-            - 🔮 **Futuristic Cyber-Anime Logs HUD**:
-              - Rebuilt the Logs Viewer with glowing **KPI Telemetry Pills** (`TOTAL`, `SHOWING`, `ERRORS`, `WARN`, `RATE`) and a live **Severity Pulse Bar**.
-              - Sleek translucent **card-style log rows** with glowing left neon severity stripes, pill badges, cyan timestamp chips, deterministic per-service neon colors, and semantic message highlighting.
-              - Upgraded **Holographic Inspector Drawer** with `Copy Raw`, `Copy JSON`, metadata chips, and Neko-chan diagnostic alerts.
-            - 🏠 **Complete Neko Manager Suite (All 10 Sections)**:
-              - **Summary Dashboard**: Clickable resource cards with mini live sparklines (CPU, Memory, GPU, Disk, Network, System/Thermals) + Top CPU/Memory consumers.
-              - **Processes**: Searchable/sortable table with **Hide Kernel Threads**, and **Right-Click Context Menu** (`End Task`, `Force Kill`, `Pause`, `Resume`, `Set Priority / nice`, `Copy Process Info`).
-              - **Performance**: 60s CPU, per-GPU, Memory, Network RX/TX, Disk R/W graphs, and per-core utilization bars.
-              - **Thermals & Heat**: `°C / °F` toggle, temperature trend graphs, fan RPMs, hwmon sensors, and **Heatup Culprit Finder**.
-              - **Startup Apps**: Manage XDG autostart entries (`~/.config/autostart` & `/etc/xdg/autostart`) with Enable/Disable toggles.
-              - **Users & Sessions**: Active sessions grouped with per-user CPU/RAM usage and expandable process lists.
-              - **Details**: Advanced PID/PPID/Nice/Threads/Executable Path inspection with priority controls.
-              - **Services**: Multi-manager service control (`systemd`, `runit`, `sysvinit`) with Start, Stop, Restart, and filtering.
-              - **Disks & System Info**: Storage partitions, CPU, GPU, Motherboard/BIOS, RAM, Drives, Network, Battery & Audio specs.
-            - ⚙ **Floating Settings Dialog, Run Task & Collapsible Sidebar**:
-              - Toggle sidebar visibility (`◀`/`▶`), launch apps via **`▶ Run Task`**, and configure Themes, Text Scale, Refresh Interval, Temperature Units, and Kernel Thread visibility from the floating **`⚙ Settings`** window.
+            ### 🐛 Fixed in this Error Fix Release:
+            - **Fixed unreadable opaque yellow, cyan, green, and pink boxes** in the Logs Viewer (`LEVEL` pills, `UNIT / SOURCE` pills, `WARN` / `ERROR` row tints, and selection highlights).
+            - Replaced invalid `Color32::from_rgba_premultiplied` calls with `Color32::from_rgba_unmultiplied` across the entire UI (`app.rs`, `task_manager.rs`, `theme.rs`, `mascot.rs`, `particles.rs`, `log_entry.rs`, `system_panels.rs`).
+            - Sakura petals, sparkles, sparkline fills, and neon borders now render properly translucent and crisp with high text contrast.
+            - Added subtle borders to `UNIT / SOURCE` pills for sharper readability.
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.

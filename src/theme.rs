@@ -59,7 +59,7 @@ impl ThemeMode {
                 accent_yellow: Color32::from_rgb(241, 250, 140),
                 accent_green: Color32::from_rgb(80, 250, 123),
                 accent_red: Color32::from_rgb(255, 85, 85),
-                border_glow: Color32::from_rgba_premultiplied(255, 121, 198, 120),
+                border_glow: Color32::from_rgba_unmultiplied(255, 121, 198, 120),
             },
             ThemeMode::TokyoNeon => AnimePalette {
                 bg_dark: Color32::from_rgb(15, 14, 26),
@@ -74,7 +74,7 @@ impl ThemeMode {
                 accent_yellow: Color32::from_rgb(255, 230, 0),
                 accent_green: Color32::from_rgb(0, 255, 150),
                 accent_red: Color32::from_rgb(255, 60, 90),
-                border_glow: Color32::from_rgba_premultiplied(0, 240, 255, 140),
+                border_glow: Color32::from_rgba_unmultiplied(0, 240, 255, 140),
             },
             ThemeMode::MatchaMaid => AnimePalette {
                 bg_dark: Color32::from_rgb(22, 32, 26),
@@ -89,7 +89,7 @@ impl ThemeMode {
                 accent_yellow: Color32::from_rgb(245, 235, 145),
                 accent_green: Color32::from_rgb(115, 230, 145),
                 accent_red: Color32::from_rgb(255, 110, 110),
-                border_glow: Color32::from_rgba_premultiplied(115, 230, 145, 130),
+                border_glow: Color32::from_rgba_unmultiplied(115, 230, 145, 130),
             },
             ThemeMode::MidnightNeko => AnimePalette {
                 bg_dark: Color32::from_rgb(18, 18, 28),
@@ -104,7 +104,7 @@ impl ThemeMode {
                 accent_yellow: Color32::from_rgb(255, 220, 130),
                 accent_green: Color32::from_rgb(120, 240, 170),
                 accent_red: Color32::from_rgb(255, 95, 95),
-                border_glow: Color32::from_rgba_premultiplied(200, 160, 255, 130),
+                border_glow: Color32::from_rgba_unmultiplied(200, 160, 255, 130),
             },
         }
     }
@@ -122,11 +122,11 @@ pub fn configure_egui_style(ctx: &egui::Context, theme: ThemeMode, text_scale: f
     visuals.extreme_bg_color = p.bg_dark;
 
     visuals.widgets.noninteractive.bg_fill = p.bg_card;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_purple.r(), p.accent_purple.g(), p.accent_purple.b(), 60));
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(p.accent_purple.r(), p.accent_purple.g(), p.accent_purple.b(), 60));
     visuals.widgets.noninteractive.rounding = egui::Rounding::same(8.0);
 
     visuals.widgets.inactive.bg_fill = p.bg_card;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 70));
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 70));
     visuals.widgets.inactive.rounding = egui::Rounding::same(8.0);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
 
@@ -140,7 +140,7 @@ pub fn configure_egui_style(ctx: &egui::Context, theme: ThemeMode, text_scale: f
     visuals.widgets.active.rounding = egui::Rounding::same(8.0);
     visuals.widgets.active.fg_stroke = Stroke::new(1.5_f32, Color32::WHITE);
 
-    visuals.selection.bg_fill = Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 90);
+    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 90);
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent_cyan);
 
     ctx.set_visuals(visuals);

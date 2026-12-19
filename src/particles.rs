@@ -48,10 +48,10 @@ impl ParticleSystem {
 
         let mut sparkles = Vec::new();
         let sparkle_colors = [
-            Color32::from_rgba_premultiplied(255, 255, 255, 180),
-            Color32::from_rgba_premultiplied(255, 182, 218, 190),
-            Color32::from_rgba_premultiplied(139, 233, 253, 190),
-            Color32::from_rgba_premultiplied(241, 250, 140, 190),
+            Color32::from_rgba_unmultiplied(255, 255, 255, 180),
+            Color32::from_rgba_unmultiplied(255, 182, 218, 190),
+            Color32::from_rgba_unmultiplied(139, 233, 253, 190),
+            Color32::from_rgba_unmultiplied(241, 250, 140, 190),
         ];
         for i in 0..25 {
             let fi = i as f32;
@@ -112,8 +112,8 @@ impl ParticleSystem {
             let s = petal.size;
             let a = petal.angle;
             let alpha_u8 = (petal.alpha * 255.0) as u8;
-            let fill_color = Color32::from_rgba_premultiplied(255, 180, 210, alpha_u8);
-            let stroke_color = Color32::from_rgba_premultiplied(255, 120, 180, alpha_u8 / 2);
+            let fill_color = Color32::from_rgba_unmultiplied(255, 180, 210, alpha_u8);
+            let stroke_color = Color32::from_rgba_unmultiplied(255, 120, 180, alpha_u8 / 2);
 
             // Draw petal as curved rotated polygon
             let cos = a.cos();

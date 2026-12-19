@@ -1136,7 +1136,7 @@ impl TaskManager {
                     .fill(p.bg_card)
                     .rounding(Rounding::same(6.0))
                     .inner_margin(egui::Margin::symmetric(10.0, 6.0))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_purple.r(), p.accent_purple.g(), p.accent_purple.b(), 55)))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(p.accent_purple.r(), p.accent_purple.g(), p.accent_purple.b(), 55)))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.colored_label(p.accent_cyan, RichText::new(format!("PID {:>6}", pr.pid)).font(FontId::monospace(11.0 * s)).strong());
@@ -1291,9 +1291,9 @@ impl TaskManager {
                     if let Some(proc) = self.processes.get(proc_idx) {
                         let is_selected = self.selected_pid == Some(proc.pid);
                         let bg_tint = if is_selected {
-                            Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 65)
+                            Color32::from_rgba_unmultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 65)
                         } else if proc.cpu_percent > 30.0 {
-                            Color32::from_rgba_premultiplied(255, 100, 60, 25)
+                            Color32::from_rgba_unmultiplied(255, 100, 60, 25)
                         } else {
                             Color32::TRANSPARENT
                         };
@@ -1531,10 +1531,10 @@ impl TaskManager {
                     let drv_ver = gpu.driver_version.as_deref().unwrap_or("active");
 
                     egui::Frame::none()
-                        .fill(Color32::from_rgba_premultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 140))
+                        .fill(Color32::from_rgba_unmultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 140))
                         .rounding(Rounding::same(8.0))
                         .inner_margin(egui::Margin::symmetric(10.0, 8.0))
-                        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_cyan.r(), p.accent_cyan.g(), p.accent_cyan.b(), 55)))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(p.accent_cyan.r(), p.accent_cyan.g(), p.accent_cyan.b(), 55)))
                         .show(ui, |ui| {
                             ui.label(
                                 RichText::new(format!("🎮 GPU #{}: {} [{} {}]", idx, gpu.name, gpu.driver, drv_ver))
@@ -1998,7 +1998,7 @@ impl TaskManager {
                         .fill(p.bg_card)
                         .rounding(Rounding::same(8.0))
                         .inner_margin(egui::Margin::symmetric(12.0, 8.0))
-                        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(severity_col.r(), severity_col.g(), severity_col.b(), 80)))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(severity_col.r(), severity_col.g(), severity_col.b(), 80)))
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(RichText::new(format!("#{} {}", rank + 1, c.name)).font(FontId::proportional(13.5 * s)).color(severity_col).strong());
@@ -2102,7 +2102,7 @@ impl TaskManager {
                     .fill(p.bg_card)
                     .rounding(Rounding::same(8.0))
                     .inner_margin(egui::Margin::symmetric(14.0, 10.0))
-                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_cyan.r(), p.accent_cyan.g(), p.accent_cyan.b(), 60)))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(p.accent_cyan.r(), p.accent_cyan.g(), p.accent_cyan.b(), 60)))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(format!("📁 Mount: {}", part.mount_point)).font(FontId::proportional(14.0 * s)).color(p.accent_pink).strong());
@@ -2370,7 +2370,7 @@ where
         .fill(p.bg_card)
         .rounding(Rounding::same(8.0))
         .inner_margin(egui::Margin::symmetric(14.0, 10.0))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(border_color.r(), border_color.g(), border_color.b(), 70)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(border_color.r(), border_color.g(), border_color.b(), 70)))
         .show(ui, |ui| {
             ui.label(RichText::new(title).font(FontId::proportional(14.5 * s)).color(border_color).strong());
             ui.add_space(6.0);
@@ -2392,7 +2392,7 @@ fn render_stat_card(ui: &mut Ui, p: &AnimePalette, s: f32, title: &str, val: &st
         .fill(p.bg_card)
         .rounding(Rounding::same(8.0))
         .inner_margin(egui::Margin::symmetric(10.0, 6.0))
-        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(color.r(), color.g(), color.b(), 60)))
+        .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 60)))
         .show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.colored_label(p.text_muted, title);
@@ -2422,7 +2422,7 @@ fn render_summary_tile(
         p.bg_card
     };
     let border_alpha = if resp.hovered() { 220 } else { 95 };
-    let border = Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), border_alpha);
+    let border = Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), border_alpha);
 
     painter.rect(rect, Rounding::same(10.0), bg, Stroke::new(if resp.hovered() { 1.8_f32 } else { 1.0_f32 }, border));
 
@@ -2451,7 +2451,7 @@ fn render_summary_tile(
         poly.push(Pos2::new(graph_rect.left(), graph_rect.bottom()));
         painter.add(Shape::convex_polygon(
             poly,
-            Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), 32),
+            Color32::from_rgba_unmultiplied(accent.r(), accent.g(), accent.b(), 32),
             Stroke::NONE,
         ));
         for pair in pts.windows(2) {
@@ -3499,7 +3499,7 @@ pub fn render_sparkline_graph(
         rect,
         Rounding::same(8.0),
         p.bg_card,
-        Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(line_color.r(), line_color.g(), line_color.b(), 60)),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(line_color.r(), line_color.g(), line_color.b(), 60)),
     );
 
     // 2. Title & Current Value Label
@@ -3529,7 +3529,7 @@ pub fn render_sparkline_graph(
         let gy = graph_rect.bottom() - graph_rect.height() * frac;
         painter.line_segment(
             [Pos2::new(graph_rect.left(), gy), Pos2::new(graph_rect.right(), gy)],
-            Stroke::new(0.5_f32, Color32::from_rgba_premultiplied(line_color.r(), line_color.g(), line_color.b(), 25)),
+            Stroke::new(0.5_f32, Color32::from_rgba_unmultiplied(line_color.r(), line_color.g(), line_color.b(), 25)),
         );
     }
 
@@ -3554,7 +3554,7 @@ pub fn render_sparkline_graph(
     poly_points.push(Pos2::new(graph_rect.right(), graph_rect.bottom()));
     poly_points.push(Pos2::new(graph_rect.left(), graph_rect.bottom()));
 
-    let fill_color = Color32::from_rgba_premultiplied(
+    let fill_color = Color32::from_rgba_unmultiplied(
         line_color.r(),
         line_color.g(),
         line_color.b(),
