@@ -4,7 +4,7 @@
 >
 > Features an **animated chibi mascot (Neko-chan)**, **sakura blossom physics**, **real-time 60-second telemetry sparkline graphs**, **CPU, GPU, Motherboard, Storage, Network, Battery & Thermal hardware specs**, **process management**, **adjustable text size (`A-` / `A+`)**, **responsive multi-row layout**, and **cyberpunk themes**.
 
-Designed to run natively across **any Linux distribution** (Ubuntu, Debian, Fedora, Arch Linux, openSUSE, Linux Mint, Void, Alpine, etc.) on both **Wayland** and **X11**. Available as a standalone binary and universal AppImage (`neko-log-v1.3.0.AppImage`).
+Designed to run natively across **any Linux distribution** (Ubuntu, Debian, Fedora, Arch Linux, openSUSE, Linux Mint, Void, Alpine, etc.) on both **Wayland** and **X11**. Available as a standalone binary and universal AppImage (`neko-log-v2.0.0.AppImage`).
 
 ---
 
@@ -124,8 +124,8 @@ A complete, zero-overhead Linux process manager and deep hardware telemetry suit
 ```
 or run the portable AppImage:
 ```bash
-chmod +x ./neko-log-v1.3.0.AppImage
-./neko-log-v1.3.0.AppImage
+chmod +x ./neko-log-v2.0.0.AppImage
+./neko-log-v2.0.0.AppImage
 ```
 
 ### Build from source:

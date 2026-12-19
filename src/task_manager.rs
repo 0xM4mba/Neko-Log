@@ -9,13 +9,21 @@ use std::process::Command;
 use std::sync::mpsc::{channel, Receiver};
 use std::thread;
 use std::time::Instant;
+use crate::system_panels::{
+    read_active_sessions, render_users_tab, ServicesState, StartupAppsState, UserSessionRow,
+};
 use crate::theme::AnimePalette;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskManagerTab {
+    Summary,
     Processes,
     Performance,
     Thermals,
+    StartupApps,
+    Users,
+    Details,
+    Services,
     Disks,
     SystemInfo,
 }
@@ -627,9 +635,15 @@ pub struct TaskManager {
     pub sort_by: ProcessSortBy,
     pub sort_ascending: bool,
     pub temp_fahrenheit: bool,
+    pub hide_kernel_threads: bool,
+    pub refresh_interval_secs: f32,
+    pub startup_apps: StartupAppsState,
+    pub services_state: ServicesState,
+    pub sessions: Vec<UserSessionRow>,
     pub status_message: Option<(String, f32)>, // (message, timer)
     user_map: HashMap<u32, String>,
     last_refresh: Instant,
+    last_session_poll: Instant,
     prev_proc_cpu: HashMap<u32, u64>,
     proc_heat_ema: HashMap<u32, f32>,
 }
@@ -640,7 +654,7 @@ impl TaskManager {
         let telemetry = SystemTelemetry::new();
 
         Self {
-            tab: TaskManagerTab::Processes,
+            tab: TaskManagerTab::Summary,
             telemetry,
             processes: Vec::new(),
             filtered_processes: Vec::new(),
@@ -649,9 +663,15 @@ impl TaskManager {
             sort_by: ProcessSortBy::Cpu,
             sort_ascending: false,
             temp_fahrenheit: false,
+            hide_kernel_threads: true,
+            refresh_interval_secs: 1.0,
+            startup_apps: StartupAppsState::new(),
+            services_state: ServicesState::new(),
+            sessions: read_active_sessions(),
             status_message: None,
             user_map,
             last_refresh: Instant::now() - std::time::Duration::from_secs(5),
+            last_session_poll: Instant::now(),
             prev_proc_cpu: HashMap::new(),
             proc_heat_ema: HashMap::new(),
         }
@@ -664,15 +684,34 @@ impl TaskManager {
                 self.status_message = None;
             }
         }
+        if let Some((_, ref mut timer)) = self.startup_apps.status_msg {
+            *timer -= dt;
+            if *timer <= 0.0 {
+                self.startup_apps.status_msg = None;
+            }
+        }
+        if let Some((_, ref mut timer)) = self.services_state.status_msg {
+            *timer -= dt;
+            if *timer <= 0.0 {
+                self.services_state.status_msg = None;
+            }
+        }
 
         self.telemetry.poll_async();
 
-        // Refresh stats every 1.0 second
-        if self.last_refresh.elapsed().as_secs_f32() >= 1.0 {
+        // Refresh stats at configurable interval
+        let interval = self.refresh_interval_secs.clamp(0.4, 5.0);
+        if self.last_refresh.elapsed().as_secs_f32() >= interval {
             self.last_refresh = Instant::now();
             self.telemetry.refresh();
             self.refresh_processes();
             self.apply_process_filter_and_sort();
+        }
+
+        // Poll user sessions every 10s
+        if self.last_session_poll.elapsed().as_secs_f32() >= 10.0 {
+            self.last_session_poll = Instant::now();
+            self.sessions = read_active_sessions();
         }
     }
 
@@ -707,6 +746,9 @@ impl TaskManager {
         self.filtered_processes.clear();
 
         for (idx, proc) in self.processes.iter().enumerate() {
+            if self.hide_kernel_threads && (proc.ppid == 2 || proc.pid == 2 || proc.cmdline.is_empty()) {
+                continue;
+            }
             if !query.is_empty() {
                 let pid_str = proc.pid.to_string();
                 if !proc.name.to_lowercase().contains(&query)
@@ -764,28 +806,52 @@ impl TaskManager {
         self.apply_process_filter_and_sort();
     }
 
+    pub fn set_process_priority(&mut self, pid: u32, nice_val: i32) {
+        let clamped = nice_val.clamp(-20, 19);
+        let res = unsafe { libc::setpriority(libc::PRIO_PROCESS, pid, clamped) };
+        if res == 0 {
+            self.status_message = Some((
+                format!("✨ Set priority (nice) of PID {} to {}", pid, clamped),
+                4.0,
+            ));
+        } else {
+            let err = std::io::Error::last_os_error();
+            self.status_message = Some((
+                format!("⚠️ Failed setting priority of PID {}: {} (raising priority needs root)", pid, err),
+                5.0,
+            ));
+        }
+        self.refresh_processes();
+        self.apply_process_filter_and_sort();
+    }
+
     // ==========================================
     // MAIN NEKO MANAGER VIEW RENDERER
     // ==========================================
     pub fn render(&mut self, ui: &mut Ui, p: &AnimePalette, _total_time: f64, text_scale: f32) {
         let s = text_scale.clamp(0.75, 1.60);
 
-        // 1. Neko Manager Sub-Navigation Bar
+        // 1. Neko Manager Sub-Navigation Bar (all sections from design spec!)
         ui.horizontal_wrapped(|ui| {
             let tabs = [
-                (TaskManagerTab::Processes, "⚡ Active Processes"),
-                (TaskManagerTab::Performance, "📈 CPU, GPU & Graphs"),
-                (TaskManagerTab::Thermals, "🌡️ Thermals & Heat"),
-                (TaskManagerTab::Disks, "💾 Storage & Disks"),
-                (TaskManagerTab::SystemInfo, "ℹ️ CPU, GPU & Hardware"),
+                (TaskManagerTab::Summary, "🏠 Summary"),
+                (TaskManagerTab::Processes, "⚡ Processes"),
+                (TaskManagerTab::Performance, "📈 Performance"),
+                (TaskManagerTab::Thermals, "🌡️ Thermals"),
+                (TaskManagerTab::StartupApps, "🚀 Startup"),
+                (TaskManagerTab::Users, "👥 Users"),
+                (TaskManagerTab::Details, "🔬 Details"),
+                (TaskManagerTab::Services, "⚙️ Services"),
+                (TaskManagerTab::Disks, "💾 Disks"),
+                (TaskManagerTab::SystemInfo, "ℹ️ System Info"),
             ];
 
             for (tab, title) in tabs {
                 let is_active = self.tab == tab;
                 let btn = if is_active {
-                    Button::new(RichText::new(title).color(Color32::BLACK).font(FontId::proportional(12.5 * s)).strong()).fill(p.accent_cyan)
+                    Button::new(RichText::new(title).color(Color32::BLACK).font(FontId::proportional(11.8 * s)).strong()).fill(p.accent_cyan)
                 } else {
-                    Button::new(RichText::new(title).color(p.text_primary).font(FontId::proportional(12.5 * s))).fill(p.bg_card)
+                    Button::new(RichText::new(title).color(p.text_primary).font(FontId::proportional(11.8 * s))).fill(p.bg_card)
                 };
 
                 if ui.add(btn).clicked() {
@@ -797,18 +863,17 @@ impl TaskManager {
 
             // Celsius / Fahrenheit toggle
             let unit_label = if self.temp_fahrenheit { "🌡️ °F" } else { "🌡️ °C" };
-            if ui.button(RichText::new(unit_label).font(FontId::proportional(12.0 * s)))
+            if ui.button(RichText::new(unit_label).font(FontId::proportional(11.5 * s)))
                 .on_hover_text("Switch temperature display between Celsius (°C) and Fahrenheit (°F)")
                 .clicked()
             {
                 self.temp_fahrenheit = !self.temp_fahrenheit;
             }
 
-            ui.add_space(12.0);
-
             // Toast / Signal Status Message
             if let Some((ref msg, _)) = self.status_message {
-                ui.label(RichText::new(msg).font(FontId::proportional(12.5 * s)).color(p.accent_pink).strong());
+                ui.add_space(6.0);
+                ui.label(RichText::new(msg).font(FontId::proportional(12.0 * s)).color(p.accent_pink).strong());
             }
         });
 
@@ -817,11 +882,303 @@ impl TaskManager {
 
         // 2. Render Selected Tab
         match self.tab {
+            TaskManagerTab::Summary => self.render_summary_tab(ui, p, s),
             TaskManagerTab::Processes => self.render_processes_tab(ui, p, s),
             TaskManagerTab::Performance => self.render_performance_tab(ui, p, s),
             TaskManagerTab::Thermals => self.render_thermals_tab(ui, p, s),
+            TaskManagerTab::StartupApps => self.startup_apps.render(ui, p, s),
+            TaskManagerTab::Users => {
+                if let Some((pid, sig, name)) = render_users_tab(
+                    ui,
+                    p,
+                    s,
+                    &self.processes,
+                    &self.sessions,
+                    self.telemetry.mem_total,
+                ) {
+                    self.send_signal_to_process(pid, sig, name);
+                }
+            }
+            TaskManagerTab::Details => self.render_details_tab(ui, p, s),
+            TaskManagerTab::Services => self.services_state.render(ui, p, s),
             TaskManagerTab::Disks => self.render_disks_tab(ui, p, s),
             TaskManagerTab::SystemInfo => self.render_system_info_tab(ui, p, s),
+        }
+    }
+
+    fn render_summary_tab(&mut self, ui: &mut Ui, p: &AnimePalette, s: f32) {
+        let use_f = self.temp_fahrenheit;
+        let mut jump_to: Option<TaskManagerTab> = None;
+        let mut quick_action: Option<(u32, i32, &'static str)> = None;
+
+        ScrollArea::vertical().show(ui, |ui| {
+            ui.label(
+                RichText::new("🏠 SYSTEM OVERVIEW DASHBOARD // サマリー")
+                    .font(FontId::proportional(15.5 * s))
+                    .color(p.accent_cyan)
+                    .strong(),
+            );
+            ui.colored_label(p.text_muted, "Click any resource card to jump straight to its detailed telemetry page.");
+            ui.add_space(8.0);
+
+            let mem_pct = (self.telemetry.mem_used as f32 / self.telemetry.mem_total.max(1) as f32 * 100.0).clamp(0.0, 100.0);
+            let cpu_pct = self.telemetry.total_cpu_percent;
+            let cpu_ghz = self.telemetry.cpu_details.cur_freq_mhz.unwrap_or(0.0) / 1000.0;
+            let cpu_temp_str = self
+                .telemetry
+                .cpu_details
+                .package_temp_c
+                .map(|t| format_temp(t, use_f))
+                .unwrap_or_else(|| "N/A".into());
+
+            // Row 1: CPU, Memory, GPU
+            ui.columns(3, |cols| {
+                if render_summary_tile(
+                    &mut cols[0],
+                    p,
+                    s,
+                    "⚡ CPU",
+                    &format!("{:.1}%", cpu_pct),
+                    &format!("{:.2} GHz · {} Cores · {}", cpu_ghz, self.telemetry.cpu_details.logical_threads, cpu_temp_str),
+                    &self.telemetry.cpu_history,
+                    100.0,
+                    p.accent_pink,
+                ) {
+                    jump_to = Some(TaskManagerTab::Performance);
+                }
+
+                if render_summary_tile(
+                    &mut cols[1],
+                    p,
+                    s,
+                    "🧠 MEMORY (RAM)",
+                    &format!("{:.1}%", mem_pct),
+                    &format!("{} / {} ({} Avail)", format_bytes(self.telemetry.mem_used), format_bytes(self.telemetry.mem_total), format_bytes(self.telemetry.mem_available)),
+                    &self.telemetry.mem_history,
+                    100.0,
+                    p.accent_purple,
+                ) {
+                    jump_to = Some(TaskManagerTab::Performance);
+                }
+
+                if let Some(gpu) = self.telemetry.gpus.first() {
+                    let g_pct = gpu.utilization_pct.unwrap_or(0.0);
+                    let empty_q = VecDeque::from(vec![0.0; 60]);
+                    let hist = self.telemetry.gpu_histories.get(&gpu.slot).map(|h| &h.util_history).unwrap_or(&empty_q);
+                    let vram_str = match (gpu.vram_used_mb, gpu.vram_total_mb) {
+                        (Some(u), Some(t)) => format!("{}/{} MB", u, t),
+                        _ => gpu.driver.clone(),
+                    };
+                    let gt_str = gpu.temp_c.map(|t| format_temp(t, use_f)).unwrap_or_default();
+                    if render_summary_tile(
+                        &mut cols[2],
+                        p,
+                        s,
+                        &format!("🎮 GPU ({})", shorten_gpu_name(&gpu.name)),
+                        if gpu.utilization_pct.is_some() { format!("{:.0}%", g_pct) } else { gpu.clock_mhz.map(|c| format!("{} MHz", c)).unwrap_or_else(|| "OK".into()) }.as_str(),
+                        &format!("{}  {}", vram_str, gt_str),
+                        hist,
+                        100.0,
+                        p.accent_cyan,
+                    ) {
+                        jump_to = Some(TaskManagerTab::Performance);
+                    }
+                } else if render_summary_tile(
+                    &mut cols[2],
+                    p,
+                    s,
+                    "🎮 GPU",
+                    "N/A",
+                    "No DRM/PCI GPU detected",
+                    &VecDeque::from(vec![0.0; 10]),
+                    100.0,
+                    p.accent_cyan,
+                ) {
+                    jump_to = Some(TaskManagerTab::SystemInfo);
+                }
+            });
+
+            ui.add_space(8.0);
+
+            // Row 2: Disk, Network, System
+            ui.columns(3, |cols| {
+                let d_max = self.telemetry.disk_read_history.iter().copied().fold(100.0_f32, f32::max);
+                if render_summary_tile(
+                    &mut cols[0],
+                    p,
+                    s,
+                    "💾 DISK I/O",
+                    &format!("{:.1} KB/s", self.telemetry.disk_read_rate + self.telemetry.disk_write_rate),
+                    &format!("R: {:.1} KB/s  ·  W: {:.1} KB/s", self.telemetry.disk_read_rate, self.telemetry.disk_write_rate),
+                    &self.telemetry.disk_read_history,
+                    d_max,
+                    p.accent_yellow,
+                ) {
+                    jump_to = Some(TaskManagerTab::Disks);
+                }
+
+                let n_max = self.telemetry.net_rx_history.iter().copied().fold(100.0_f32, f32::max);
+                if render_summary_tile(
+                    &mut cols[1],
+                    p,
+                    s,
+                    "🌐 NETWORK",
+                    &format!("↓ {:.1} KB/s", self.telemetry.net_rx_rate),
+                    &format!("↑ {:.1} KB/s  ·  {} interfaces", self.telemetry.net_tx_rate, self.telemetry.net_interfaces.len()),
+                    &self.telemetry.net_rx_history,
+                    n_max,
+                    p.accent_green,
+                ) {
+                    jump_to = Some(TaskManagerTab::Performance);
+                }
+
+                let hottest = self
+                    .telemetry
+                    .sensors
+                    .iter()
+                    .map(|sr| sr.value_c)
+                    .chain(self.telemetry.gpus.iter().filter_map(|g| g.temp_c))
+                    .fold(0.0_f32, f32::max);
+                if render_summary_tile(
+                    &mut cols[2],
+                    p,
+                    s,
+                    "🖥️ SYSTEM & THERMALS",
+                    &format_uptime(self.telemetry.uptime_secs),
+                    &format!("Peak Temp: {} · Load: {:.2} · {}", format_temp(hottest, use_f), self.telemetry.load_avg.0, self.telemetry.hostname),
+                    &self.telemetry.hottest_temp_history,
+                    105.0,
+                    if hottest >= 82.0 { p.accent_red } else { p.accent_purple },
+                ) {
+                    jump_to = Some(TaskManagerTab::Thermals);
+                }
+            });
+
+            ui.add_space(12.0);
+
+            // Top CPU & Top Memory Consumers
+            let mut by_cpu: Vec<&ProcessItem> = self.processes.iter().collect();
+            by_cpu.sort_by(|a, b| b.cpu_percent.partial_cmp(&a.cpu_percent).unwrap_or(std::cmp::Ordering::Equal));
+            let mut by_mem: Vec<&ProcessItem> = self.processes.iter().collect();
+            by_mem.sort_by(|a, b| b.mem_bytes.cmp(&a.mem_bytes));
+
+            ui.columns(2, |cols| {
+                render_hardware_section(&mut cols[0], p, s, "🔥 Top CPU Consumers", p.accent_pink, |ui| {
+                    for pr in by_cpu.iter().take(6) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(p.accent_cyan, RichText::new(format!("{:>6}", pr.pid)).font(FontId::monospace(11.0 * s)));
+                            ui.label(RichText::new(&pr.name).font(FontId::proportional(12.5 * s)).color(p.text_primary).strong());
+                            ui.colored_label(p.accent_pink, format!("{:.1}% CPU", pr.cpu_percent));
+                            if ui.small_button("🛑").on_hover_text("End task (SIGTERM)").clicked() {
+                                quick_action = Some((pr.pid, 15, "SIGTERM (15)"));
+                            }
+                        });
+                    }
+                    if ui.button("View All Processes →").clicked() {
+                        jump_to = Some(TaskManagerTab::Processes);
+                    }
+                });
+
+                render_hardware_section(&mut cols[1], p, s, "🧠 Top Memory Consumers", p.accent_purple, |ui| {
+                    for pr in by_mem.iter().take(6) {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(p.accent_cyan, RichText::new(format!("{:>6}", pr.pid)).font(FontId::monospace(11.0 * s)));
+                            ui.label(RichText::new(&pr.name).font(FontId::proportional(12.5 * s)).color(p.text_primary).strong());
+                            ui.colored_label(p.accent_purple, format!("{} ({:.1}%)", format_bytes(pr.mem_bytes), pr.mem_percent));
+                            if ui.small_button("🛑").on_hover_text("End task (SIGTERM)").clicked() {
+                                quick_action = Some((pr.pid, 15, "SIGTERM (15)"));
+                            }
+                        });
+                    }
+                    if ui.button("Open Details Table →").clicked() {
+                        jump_to = Some(TaskManagerTab::Details);
+                    }
+                });
+            });
+        });
+
+        if let Some(tab) = jump_to {
+            self.tab = tab;
+        }
+        if let Some((pid, sig, sig_name)) = quick_action {
+            self.send_signal_to_process(pid, sig, sig_name);
+        }
+    }
+
+    fn render_details_tab(&mut self, ui: &mut Ui, p: &AnimePalette, s: f32) {
+        let mut action_sig: Option<(u32, i32, &'static str)> = None;
+        let mut action_nice: Option<(u32, i32)> = None;
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("🔬 Advanced Process Details").font(FontId::proportional(15.0 * s)).color(p.accent_cyan).strong());
+            ui.separator();
+            let resp = ui.add(TextEdit::singleline(&mut self.search_query).hint_text("Filter name, PID, user, path...").desired_width(200.0));
+            if resp.changed() {
+                self.apply_process_filter_and_sort();
+            }
+            if ui.checkbox(&mut self.hide_kernel_threads, "Hide Kernel Threads").changed() {
+                self.apply_process_filter_and_sort();
+            }
+        });
+
+        ui.add_space(6.0);
+
+        ScrollArea::vertical().show(ui, |ui| {
+            for &idx in self.filtered_processes.iter().take(120) {
+                let Some(pr) = self.processes.get(idx) else {
+                    continue;
+                };
+                let exe_path = fs::read_link(format!("/proc/{}/exe", pr.pid))
+                    .map(|pb| pb.to_string_lossy().to_string())
+                    .unwrap_or_else(|_| "(kernel / permission denied)".into());
+
+                egui::Frame::none()
+                    .fill(p.bg_card)
+                    .rounding(Rounding::same(6.0))
+                    .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_purple.r(), p.accent_purple.g(), p.accent_purple.b(), 55)))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.colored_label(p.accent_cyan, RichText::new(format!("PID {:>6}", pr.pid)).font(FontId::monospace(11.0 * s)).strong());
+                            ui.colored_label(p.text_muted, RichText::new(format!("PPID {:>5}", pr.ppid)).font(FontId::monospace(10.5 * s)));
+                            ui.label(RichText::new(&pr.name).font(FontId::proportional(13.0 * s)).color(p.text_primary).strong());
+                            ui.colored_label(p.accent_yellow, &pr.user);
+                            ui.colored_label(pr.state.color(p), pr.state.badge());
+                            ui.colored_label(p.accent_green, format!("CPU {:.1}%", pr.cpu_percent));
+                            ui.colored_label(p.accent_purple, format!("RAM {}", format_bytes(pr.mem_bytes)));
+                            ui.colored_label(p.text_muted, format!("Nice: {} | Thr: {}", pr.nice, pr.threads));
+
+                            ui.separator();
+                            if ui.small_button("Nice +5").on_hover_text("Lower priority").clicked() {
+                                action_nice = Some((pr.pid, pr.nice + 5));
+                            }
+                            if ui.small_button("Nice 0").on_hover_text("Normal priority").clicked() {
+                                action_nice = Some((pr.pid, 0));
+                            }
+                            if ui.small_button("⏸").on_hover_text("Pause (SIGSTOP)").clicked() {
+                                action_sig = Some((pr.pid, 19, "SIGSTOP (19)"));
+                            }
+                            if ui.small_button("▶").on_hover_text("Resume (SIGCONT)").clicked() {
+                                action_sig = Some((pr.pid, 18, "SIGCONT (18)"));
+                            }
+                            if ui.small_button("🛑").on_hover_text("End Task (SIGTERM)").clicked() {
+                                action_sig = Some((pr.pid, 15, "SIGTERM (15)"));
+                            }
+                            if ui.small_button("🔥").on_hover_text("Force Kill (SIGKILL)").clicked() {
+                                action_sig = Some((pr.pid, 9, "SIGKILL (9)"));
+                            }
+                        });
+                        ui.colored_label(p.text_muted, RichText::new(format!("Path: {}", exe_path)).font(FontId::monospace(10.5 * s)));
+                    });
+                ui.add_space(4.0);
+            }
+        });
+
+        if let Some((pid, sig, name)) = action_sig {
+            self.send_signal_to_process(pid, sig, name);
+        }
+        if let Some((pid, nice)) = action_nice {
+            self.set_process_priority(pid, nice);
         }
     }
 
@@ -839,6 +1196,10 @@ impl TaskManager {
                     self.search_query.clear();
                     self.apply_process_filter_and_sort();
                 }
+            }
+
+            if ui.checkbox(&mut self.hide_kernel_threads, "Hide Kernel Threads").changed() {
+                self.apply_process_filter_and_sort();
             }
 
             ui.separator();
@@ -918,6 +1279,9 @@ impl TaskManager {
         let row_height = 24.0 * s;
         let num_rows = self.filtered_processes.len();
         let mut clicked_pid: Option<u32> = None;
+        let mut ctx_action_sig: Option<(u32, i32, &'static str)> = None;
+        let mut ctx_action_nice: Option<(u32, i32)> = None;
+        let mut ctx_copy: Option<String> = None;
 
         ScrollArea::vertical()
             .auto_shrink([false; 2])
@@ -938,6 +1302,42 @@ impl TaskManager {
                         if resp.clicked() {
                             clicked_pid = Some(proc.pid);
                         }
+                        let pid_val = proc.pid;
+                        let name_val = proc.name.clone();
+                        let info_str = format!("{} (PID {}) | User: {} | CPU: {:.1}% | RAM: {} | Cmd: {}", proc.name, proc.pid, proc.user, proc.cpu_percent, format_bytes(proc.mem_bytes), proc.cmdline);
+                        resp.context_menu(|ui| {
+                            ui.label(RichText::new(format!("⚡ {} (PID {})", name_val, pid_val)).color(p.accent_pink).strong());
+                            ui.separator();
+                            if ui.button("🛑 End Task (SIGTERM)").clicked() {
+                                ctx_action_sig = Some((pid_val, 15, "SIGTERM (15)"));
+                                ui.close_menu();
+                            }
+                            if ui.button("🔥 Force Kill (SIGKILL)").clicked() {
+                                ctx_action_sig = Some((pid_val, 9, "SIGKILL (9)"));
+                                ui.close_menu();
+                            }
+                            if ui.button("⏸ Pause (SIGSTOP)").clicked() {
+                                ctx_action_sig = Some((pid_val, 19, "SIGSTOP (19)"));
+                                ui.close_menu();
+                            }
+                            if ui.button("▶ Resume (SIGCONT)").clicked() {
+                                ctx_action_sig = Some((pid_val, 18, "SIGCONT (18)"));
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            ui.menu_button("🎚️ Set Priority (nice)", |ui| {
+                                for (lbl, nice) in [("High (-5)", -5), ("Normal (0)", 0), ("Below Normal (+5)", 5), ("Low (+10)", 10), ("Idle (+19)", 19)] {
+                                    if ui.button(lbl).clicked() {
+                                        ctx_action_nice = Some((pid_val, nice));
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                            if ui.button("📋 Copy Process Info").clicked() {
+                                ctx_copy = Some(info_str.clone());
+                                ui.close_menu();
+                            }
+                        });
 
                         let painter = ui.painter_at(rect);
                         if bg_tint != Color32::TRANSPARENT {
@@ -1001,6 +1401,16 @@ impl TaskManager {
             } else {
                 self.selected_pid = Some(pid);
             }
+        }
+        if let Some((pid, sig, sig_name)) = ctx_action_sig {
+            self.send_signal_to_process(pid, sig, sig_name);
+        }
+        if let Some((pid, nice)) = ctx_action_nice {
+            self.set_process_priority(pid, nice);
+        }
+        if let Some(text) = ctx_copy {
+            ui.output_mut(|o| o.copied_text = text);
+            self.status_message = Some(("📋 Copied process info to clipboard!".into(), 3.0));
         }
     }
 
@@ -1989,6 +2399,72 @@ fn render_stat_card(ui: &mut Ui, p: &AnimePalette, s: f32, title: &str, val: &st
                 ui.colored_label(color, RichText::new(val).font(FontId::monospace(13.5 * s)).strong());
             });
         });
+}
+
+fn render_summary_tile(
+    ui: &mut Ui,
+    p: &AnimePalette,
+    s: f32,
+    title: &str,
+    big_value: &str,
+    subtitle: &str,
+    history: &VecDeque<f32>,
+    max_val: f32,
+    accent: Color32,
+) -> bool {
+    let size = vec2(ui.available_width(), 124.0 * s.max(1.0));
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let painter = ui.painter_at(rect);
+
+    let bg = if resp.hovered() {
+        p.bg_card_hover
+    } else {
+        p.bg_card
+    };
+    let border_alpha = if resp.hovered() { 220 } else { 95 };
+    let border = Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), border_alpha);
+
+    painter.rect(rect, Rounding::same(10.0), bg, Stroke::new(if resp.hovered() { 1.8_f32 } else { 1.0_f32 }, border));
+
+    // Left neon stripe
+    let stripe = Rect::from_min_max(rect.left_top() + vec2(0.0, 8.0), Pos2::new(rect.left() + 4.0, rect.bottom() - 8.0));
+    painter.rect_filled(stripe, Rounding::same(2.0), accent);
+
+    // Mini sparkline behind lower half
+    let graph_rect = Rect::from_min_max(
+        Pos2::new(rect.left() + 10.0, rect.bottom() - 42.0),
+        Pos2::new(rect.right() - 10.0, rect.bottom() - 8.0),
+    );
+    if history.len() >= 2 {
+        let n = history.len();
+        let step_x = graph_rect.width() / (n - 1) as f32;
+        let safe_max = max_val.max(0.001);
+        let mut pts = Vec::with_capacity(n);
+        for (i, &val) in history.iter().enumerate() {
+            let x = graph_rect.left() + i as f32 * step_x;
+            let norm = (val / safe_max).clamp(0.0, 1.0);
+            let y = graph_rect.bottom() - norm * graph_rect.height();
+            pts.push(Pos2::new(x, y));
+        }
+        let mut poly = pts.clone();
+        poly.push(Pos2::new(graph_rect.right(), graph_rect.bottom()));
+        poly.push(Pos2::new(graph_rect.left(), graph_rect.bottom()));
+        painter.add(Shape::convex_polygon(
+            poly,
+            Color32::from_rgba_premultiplied(accent.r(), accent.g(), accent.b(), 32),
+            Stroke::NONE,
+        ));
+        for pair in pts.windows(2) {
+            painter.line_segment([pair[0], pair[1]], Stroke::new(1.6_f32, accent));
+        }
+    }
+
+    // Text labels
+    painter.text(Pos2::new(rect.left() + 14.0, rect.top() + 10.0), Align2::LEFT_TOP, title, FontId::proportional(12.0 * s), p.text_muted);
+    painter.text(Pos2::new(rect.left() + 14.0, rect.top() + 30.0 * s.max(1.0)), Align2::LEFT_TOP, big_value, FontId::monospace(20.0 * s), accent);
+    painter.text(Pos2::new(rect.left() + 14.0, rect.top() + 58.0 * s.max(1.0)), Align2::LEFT_TOP, subtitle, FontId::proportional(11.0 * s), p.text_primary);
+
+    resp.clicked()
 }
 
 fn shorten_gpu_name(name: &str) -> String {

@@ -23,10 +23,25 @@ pub enum AppMode {
     TaskManager,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
+    Appearance,
+    General,
+    Performance,
+    Processes,
+    About,
+}
+
 pub struct NekoLogApp {
-    // Mode
+    // Mode & UI chrome
     pub mode: AppMode,
     pub task_mgr: TaskManager,
+    show_sidebar: bool,
+    show_settings: bool,
+    settings_tab: SettingsTab,
+    show_run_task: bool,
+    run_task_cmd: String,
+    default_mode: AppMode,
 
     // Theme & Visuals
     theme_mode: ThemeMode,
@@ -95,6 +110,12 @@ impl NekoLogApp {
         Self {
             mode: AppMode::Logs,
             task_mgr,
+            show_sidebar: true,
+            show_settings: false,
+            settings_tab: SettingsTab::Appearance,
+            show_run_task: false,
+            run_task_cmd: String::new(),
+            default_mode: AppMode::Logs,
 
             theme_mode,
             text_scale,
@@ -585,6 +606,33 @@ impl eframe::App for NekoLogApp {
 
                     ui.separator();
 
+                    // Sidebar Collapse Toggle
+                    let sb_icon = if self.show_sidebar { "◀" } else { "▶" };
+                    if ui.button(RichText::new(sb_icon).font(FontId::proportional(12.0 * s)))
+                        .on_hover_text(if self.show_sidebar { "Hide Sidebar" } else { "Show Sidebar" })
+                        .clicked()
+                    {
+                        self.show_sidebar = !self.show_sidebar;
+                    }
+
+                    // Run New Task button
+                    if ui.button(RichText::new("▶ Run Task").font(FontId::proportional(11.5 * s)))
+                        .on_hover_text("Launch a new command or application")
+                        .clicked()
+                    {
+                        self.show_run_task = true;
+                    }
+
+                    // Floating Settings button
+                    if ui.button(RichText::new("⚙ Settings").font(FontId::proportional(11.5 * s)))
+                        .on_hover_text("Open floating Settings dialog")
+                        .clicked()
+                    {
+                        self.show_settings = !self.show_settings;
+                    }
+
+                    ui.separator();
+
                     // Desktop Application Menu integration button
                     let is_menu = crate::updater::is_installed_in_menu();
                     let menu_btn_text = if is_menu {
@@ -750,10 +798,11 @@ impl eframe::App for NekoLogApp {
                 });
             });
 
-        // 3. LEFT SIDEBAR PANEL (Sources, Filters, and Mascot)
+        // 3. LEFT SIDEBAR PANEL (Collapsible: Sources, Filters, and Mascot)
+        if self.show_sidebar {
         egui::SidePanel::left("left_sidebar_panel")
-            .default_width(310.0)
-            .width_range(270.0..=400.0)
+            .default_width(305.0)
+            .width_range(260.0..=390.0)
             .frame(egui::Frame::none().fill(p.bg_dark).inner_margin(egui::Margin::symmetric(12.0, 10.0)))
             .show(ctx, |ui| {
                 ScrollArea::vertical().show(ui, |ui| {
@@ -960,9 +1009,14 @@ impl eframe::App for NekoLogApp {
                         );
 
                         let tabs = [
+                            (TaskManagerTab::Summary, "🏠 Summary Dashboard"),
                             (TaskManagerTab::Processes, "⚡ Active Processes"),
                             (TaskManagerTab::Performance, "📈 CPU, GPU & Graphs"),
                             (TaskManagerTab::Thermals, "🌡️ Thermals & Heat"),
+                            (TaskManagerTab::StartupApps, "🚀 Startup Apps"),
+                            (TaskManagerTab::Users, "👥 Users & Sessions"),
+                            (TaskManagerTab::Details, "🔬 Process Details"),
+                            (TaskManagerTab::Services, "⚙️ System Services"),
                             (TaskManagerTab::Disks, "💾 Storage & Disks"),
                             (TaskManagerTab::SystemInfo, "ℹ️ CPU, GPU & Hardware"),
                         ];
@@ -1106,6 +1160,7 @@ impl eframe::App for NekoLogApp {
                     }
                 });
             });
+        }
 
         // 4. MAIN CENTRAL PANEL (Logs Viewer or Task Manager)
         CentralPanel::default()
@@ -1118,69 +1173,130 @@ impl eframe::App for NekoLogApp {
 
                 match self.mode {
                     AppMode::Logs => {
-                        // Search & Control Bar (Wrapped to prevent overlap on window resize)
+                        // A) FUTURISTIC CYBER-ANIME KPI STRIP
                         ui.horizontal_wrapped(|ui| {
-                            ui.label(
-                                RichText::new("🔍 Search:")
-                                    .font(FontId::proportional(13.0))
-                                    .color(p.accent_pink)
-                                    .strong(),
-                            );
+                            let render_kpi = |ui: &mut egui::Ui, label: &str, val: String, color: Color32| {
+                                egui::Frame::none()
+                                    .fill(Color32::from_rgba_premultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 230))
+                                    .rounding(Rounding::same(8.0))
+                                    .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(color.r(), color.g(), color.b(), 120)))
+                                    .inner_margin(egui::Margin::symmetric(10.0, 5.0))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new(label).font(FontId::proportional(10.5 * s)).color(p.text_muted).strong());
+                                            ui.label(RichText::new(val).font(FontId::monospace(12.5 * s)).color(color).strong());
+                                        });
+                                    });
+                            };
+                            render_kpi(ui, "TOTAL", format!("{}", self.entries.len()), p.text_primary);
+                            render_kpi(ui, "SHOWING", format!("{}", self.filtered_indices.len()), p.accent_cyan);
+                            render_kpi(ui, "ERRORS", format!("{}", self.error_count), if self.error_count > 0 { p.accent_red } else { p.text_muted });
+                            render_kpi(ui, "WARN", format!("{}", self.warn_count), if self.warn_count > 0 { p.accent_yellow } else { p.text_muted });
+                            render_kpi(ui, "RATE", format!("{:.1}/s", self.lines_per_second), p.accent_green);
 
-                            let search_resp = ui.add(
-                                TextEdit::singleline(&mut self.search_query)
-                                    .hint_text("Filter keywords, IP, process, error messages...")
-                                    .desired_width(220.0),
-                            );
-                            if search_resp.changed() {
-                                self.recompute_filters();
-                            }
-
-                            if ui.checkbox(&mut self.use_regex, ".* Regex").changed() {
-                                self.recompute_filters();
-                            }
-
-                            if !self.search_query.is_empty() {
-                                if ui.button("✖ Clear").clicked() {
-                                    self.search_query.clear();
-                                    self.recompute_filters();
+                            if self.error_count > 0 || self.warn_count > 0 || !self.entries.is_empty() {
+                                let total_f = self.entries.len().max(1) as f32;
+                                let err_frac = (self.error_count as f32 / total_f).clamp(0.0, 1.0);
+                                let warn_frac = (self.warn_count as f32 / total_f).clamp(0.0, 1.0);
+                                let ok_frac = (1.0 - err_frac - warn_frac).max(0.0);
+                                let bar_w = (ui.available_width().min(180.0)).max(80.0);
+                                let (bar_rect, _) = ui.allocate_exact_size(vec2(bar_w, 10.0), egui::Sense::hover());
+                                let bp = ui.painter_at(bar_rect);
+                                bp.rect_filled(bar_rect, Rounding::same(5.0), p.bg_card);
+                                let mut x = bar_rect.left();
+                                if ok_frac > 0.0 {
+                                    let w = bar_rect.width() * ok_frac;
+                                    bp.rect_filled(egui::Rect::from_min_max(Pos2::new(x, bar_rect.top()), Pos2::new(x + w, bar_rect.bottom())), Rounding::same(3.0), p.accent_cyan);
+                                    x += w;
                                 }
-
-                                let match_badge = format!("🌸 {} matched", self.filtered_indices.len());
-                                ui.label(
-                                    RichText::new(match_badge)
-                                        .font(FontId::proportional(12.0))
-                                        .color(p.accent_green),
-                                );
+                                if warn_frac > 0.0 {
+                                    let w = bar_rect.width() * warn_frac;
+                                    bp.rect_filled(egui::Rect::from_min_max(Pos2::new(x, bar_rect.top()), Pos2::new(x + w, bar_rect.bottom())), Rounding::same(3.0), p.accent_yellow);
+                                    x += w;
+                                }
+                                if err_frac > 0.0 {
+                                    let w = bar_rect.width() * err_frac;
+                                    bp.rect_filled(egui::Rect::from_min_max(Pos2::new(x, bar_rect.top()), Pos2::new(x + w, bar_rect.bottom())), Rounding::same(3.0), p.accent_red);
+                                }
                             }
-
-                            ui.separator();
-                            ui.checkbox(&mut self.auto_scroll_to_bottom, "📌 Auto-Scroll Bottom");
                         });
 
                         ui.add_space(6.0);
 
-                        // Table Header Row
-                        ui.horizontal(|ui| {
-                            ui.colored_label(p.accent_purple, "  # Line  ");
-                            ui.colored_label(p.accent_pink, " Severity ");
-                            ui.colored_label(p.accent_cyan, " Timestamp ");
-                            ui.colored_label(p.accent_yellow, " Unit / Source ");
-                            ui.colored_label(p.text_primary, " Message ");
-                        });
+                        // B) Futuristic Search & Control HUD Bar
+                        egui::Frame::none()
+                            .fill(Color32::from_rgba_premultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 210))
+                            .rounding(Rounding::same(8.0))
+                            .stroke(Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 80)))
+                            .inner_margin(egui::Margin::symmetric(10.0, 6.0))
+                            .show(ui, |ui| {
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(
+                                        RichText::new("🔍 NEKO SCAN:")
+                                            .font(FontId::proportional(12.0 * s))
+                                            .color(p.accent_pink)
+                                            .strong(),
+                                    );
 
-                        ui.separator();
+                                    let search_resp = ui.add(
+                                        TextEdit::singleline(&mut self.search_query)
+                                            .hint_text("Search keywords, PID, IP, unit, error...")
+                                            .desired_width(240.0),
+                                    );
+                                    if search_resp.changed() {
+                                        self.recompute_filters();
+                                    }
 
-                        // Virtualized Scroll Area for log lines
-                        let row_height = 24.0 * s;
+                                    if ui.checkbox(&mut self.use_regex, ".* Regex").changed() {
+                                        self.recompute_filters();
+                                    }
+
+                                    if !self.search_query.is_empty() {
+                                        if ui.button("✖ Clear").clicked() {
+                                            self.search_query.clear();
+                                            self.recompute_filters();
+                                        }
+
+                                        let match_badge = format!("🌸 {} matched", self.filtered_indices.len());
+                                        ui.label(
+                                            RichText::new(match_badge)
+                                                .font(FontId::proportional(12.0 * s))
+                                                .color(p.accent_green)
+                                                .strong(),
+                                        );
+                                    }
+
+                                    ui.separator();
+                                    ui.checkbox(&mut self.auto_scroll_to_bottom, "📌 Follow Tail");
+                                });
+                            });
+
+                        ui.add_space(6.0);
+
+                        // C) Virtualized Cyber-Anime Card Rows
+                        let row_height = 30.0 * s;
                         let col_s = s.max(1.0);
                         let num_rows = self.filtered_indices.len();
-
                         let mut clicked_entry_idx: Option<usize> = None;
 
                         let scroll_area = ScrollArea::vertical()
                             .auto_shrink([false; 2])
                             .stick_to_bottom(self.auto_scroll_to_bottom);
+
+                        // Subtle neon column header ribbon
+                        ui.horizontal(|ui| {
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("#").font(FontId::monospace(10.5 * s)).color(p.accent_purple).strong());
+                            ui.add_space(46.0 * col_s);
+                            ui.label(RichText::new("LEVEL").font(FontId::monospace(10.5 * s)).color(p.accent_pink).strong());
+                            ui.add_space(56.0 * col_s);
+                            ui.label(RichText::new("TIMESTAMP").font(FontId::monospace(10.5 * s)).color(p.accent_cyan).strong());
+                            ui.add_space(88.0 * col_s);
+                            ui.label(RichText::new("UNIT / SOURCE").font(FontId::monospace(10.5 * s)).color(p.accent_yellow).strong());
+                            ui.add_space(60.0 * col_s);
+                            ui.label(RichText::new("TELEMETRY MESSAGE").font(FontId::monospace(10.5 * s)).color(p.text_muted).strong());
+                        });
+                        ui.add_space(2.0);
 
                         scroll_area.show_rows(ui, row_height, num_rows, |ui, row_range| {
                             for row_idx in row_range {
@@ -1188,15 +1304,6 @@ impl eframe::App for NekoLogApp {
                                 if let Some(entry) = self.entries.get(entry_idx) {
                                     let is_selected = self.selected_entry_idx == Some(entry_idx);
                                     let level_color = entry.level.color(&p);
-                                    let bg_tint = if is_selected {
-                                        Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 60)
-                                    } else if matches!(entry.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal) {
-                                        Color32::from_rgba_premultiplied(255, 60, 60, 28)
-                                    } else if entry.level == LogLevel::Warn {
-                                        Color32::from_rgba_premultiplied(255, 200, 60, 22)
-                                    } else {
-                                        Color32::TRANSPARENT
-                                    };
 
                                     let (rect, row_resp) = ui.allocate_exact_size(
                                         vec2(ui.available_width(), row_height),
@@ -1207,70 +1314,132 @@ impl eframe::App for NekoLogApp {
                                         clicked_entry_idx = Some(entry_idx);
                                     }
 
+                                    let card_rect = rect.shrink2(vec2(1.0, 2.0));
                                     let row_painter = ui.painter_at(rect);
-                                    if bg_tint != Color32::TRANSPARENT {
-                                        row_painter.rect_filled(rect, Rounding::same(4.0), bg_tint);
-                                    }
 
+                                    // Translucent cyber-glass card fill
+                                    let base_bg = if is_selected {
+                                        Color32::from_rgba_premultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 52)
+                                    } else if row_resp.hovered() {
+                                        p.bg_card_hover
+                                    } else if matches!(entry.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal) {
+                                        Color32::from_rgba_premultiplied(255, 55, 85, 34)
+                                    } else if entry.level == LogLevel::Warn {
+                                        Color32::from_rgba_premultiplied(255, 200, 60, 24)
+                                    } else if row_idx % 2 == 0 {
+                                        Color32::from_rgba_premultiplied(p.bg_card.r(), p.bg_card.g(), p.bg_card.b(), 145)
+                                    } else {
+                                        Color32::from_rgba_premultiplied(p.bg_panel.r(), p.bg_panel.g(), p.bg_panel.b(), 110)
+                                    };
+
+                                    row_painter.rect_filled(card_rect, Rounding::same(6.0), base_bg);
+
+                                    // Subtle border glow on hover / selected
                                     if is_selected {
-                                        row_painter.rect_stroke(rect, Rounding::same(4.0), Stroke::new(1.0_f32, p.accent_pink));
+                                        row_painter.rect_stroke(card_rect, Rounding::same(6.0), Stroke::new(1.5_f32, p.accent_pink));
+                                    } else if row_resp.hovered() {
+                                        row_painter.rect_stroke(card_rect, Rounding::same(6.0), Stroke::new(1.0_f32, Color32::from_rgba_premultiplied(level_color.r(), level_color.g(), level_color.b(), 130)));
                                     }
 
-                                    // Render row contents
-                                    let y = rect.center().y;
+                                    // Left glowing neon severity stripe
+                                    let stripe = egui::Rect::from_min_max(
+                                        Pos2::new(card_rect.left(), card_rect.top() + 3.0),
+                                        Pos2::new(card_rect.left() + 3.5, card_rect.bottom() - 3.0),
+                                    );
+                                    row_painter.rect_filled(stripe, Rounding::same(2.0), level_color);
 
-                                    // 1. Line number
-                                    let line_str = format!("{:>6}", entry.line_number);
+                                    let y = card_rect.center().y;
+
+                                    // 1. Line Number
                                     row_painter.text(
-                                        Pos2::new(rect.left() + 6.0, y),
+                                        Pos2::new(card_rect.left() + 10.0, y),
                                         egui::Align2::LEFT_CENTER,
-                                        line_str,
-                                        FontId::monospace(11.5 * s),
+                                        format!("{:>5}", entry.line_number),
+                                        FontId::monospace(10.8 * s),
                                         p.text_muted,
                                     );
 
-                                    // 2. Anime Badge
-                                    let badge = entry.level.anime_badge();
+                                    // 2. Severity Pill Badge
+                                    let pill_rect = egui::Rect::from_min_size(
+                                        Pos2::new(card_rect.left() + 64.0 * col_s, y - 9.5 * s),
+                                        vec2(82.0 * col_s, 19.0 * s),
+                                    );
+                                    row_painter.rect_filled(
+                                        pill_rect,
+                                        Rounding::same(9.0),
+                                        Color32::from_rgba_premultiplied(level_color.r(), level_color.g(), level_color.b(), 42),
+                                    );
+                                    row_painter.rect_stroke(
+                                        pill_rect,
+                                        Rounding::same(9.0),
+                                        Stroke::new(0.8_f32, Color32::from_rgba_premultiplied(level_color.r(), level_color.g(), level_color.b(), 130)),
+                                    );
                                     row_painter.text(
-                                        Pos2::new(rect.left() + 75.0 * col_s, y),
-                                        egui::Align2::LEFT_CENTER,
-                                        badge,
-                                        FontId::proportional(11.5 * s),
+                                        pill_rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        entry.level.anime_badge(),
+                                        FontId::proportional(10.5 * s),
                                         level_color,
                                     );
 
-                                    // 3. Timestamp
+                                    // 3. Timestamp Chip
                                     let ts_str = if entry.timestamp.len() > 19 {
                                         &entry.timestamp[..19]
+                                    } else if entry.timestamp.is_empty() {
+                                        "--:--:--"
                                     } else {
                                         &entry.timestamp
                                     };
                                     row_painter.text(
-                                        Pos2::new(rect.left() + 170.0 * col_s, y),
+                                        Pos2::new(card_rect.left() + 158.0 * col_s, y),
                                         egui::Align2::LEFT_CENTER,
                                         ts_str,
-                                        FontId::monospace(11.0 * s),
+                                        FontId::monospace(10.8 * s),
                                         p.accent_cyan,
                                     );
 
-                                    // 4. Service / Unit
+                                    // 4. Deterministic Neon Service Tag
+                                    let svc_hash = entry.service.bytes().fold(0usize, |acc, b| acc.wrapping_add(b as usize));
+                                    let svc_palette = [p.accent_yellow, p.accent_purple, p.accent_green, p.accent_pink, p.accent_cyan];
+                                    let svc_color = svc_palette[svc_hash % svc_palette.len()];
                                     let svc_str = if entry.service.len() > 18 {
                                         format!("{}...", &entry.service[..15])
                                     } else {
                                         entry.service.clone()
                                     };
+                                    let svc_pill = egui::Rect::from_min_size(
+                                        Pos2::new(card_rect.left() + 306.0 * col_s, y - 9.0 * s),
+                                        vec2(138.0 * col_s, 18.0 * s),
+                                    );
+                                    row_painter.rect_filled(
+                                        svc_pill,
+                                        Rounding::same(5.0),
+                                        Color32::from_rgba_premultiplied(svc_color.r(), svc_color.g(), svc_color.b(), 22),
+                                    );
                                     row_painter.text(
-                                        Pos2::new(rect.left() + 310.0 * col_s, y),
+                                        Pos2::new(svc_pill.left() + 6.0, y),
                                         egui::Align2::LEFT_CENTER,
                                         svc_str,
-                                        FontId::proportional(11.5 * s),
-                                        p.accent_yellow,
+                                        FontId::proportional(11.0 * s),
+                                        svc_color,
                                     );
 
-                                    // 5. Message
-                                    let msg_clip_x = rect.left() + 450.0 * col_s;
-                                    let msg_str = if entry.message.len() > 140 {
-                                        format!("{}...", &entry.message[..137])
+                                    // 5. Message (with subtle semantic color highlight)
+                                    let msg_lower = entry.message.to_lowercase();
+                                    let msg_color = if msg_lower.contains("panic") || msg_lower.contains("fatal") || msg_lower.contains("segfault") {
+                                        Color32::from_rgb(255, 110, 140)
+                                    } else if msg_lower.contains("fail") || msg_lower.contains("error") || msg_lower.contains("denied") {
+                                        Color32::from_rgb(255, 165, 175)
+                                    } else if msg_lower.contains("warn") || msg_lower.contains("timeout") || msg_lower.contains("retry") {
+                                        p.accent_yellow
+                                    } else if msg_lower.contains("started") || msg_lower.contains("ready") || msg_lower.contains("success") || msg_lower.contains("ok") {
+                                        Color32::from_rgb(175, 255, 210)
+                                    } else {
+                                        p.text_primary
+                                    };
+                                    let msg_clip_x = card_rect.left() + 456.0 * col_s;
+                                    let msg_str = if entry.message.len() > 160 {
+                                        format!("{}...", &entry.message[..157])
                                     } else {
                                         entry.message.clone()
                                     };
@@ -1278,8 +1447,8 @@ impl eframe::App for NekoLogApp {
                                         Pos2::new(msg_clip_x, y),
                                         egui::Align2::LEFT_CENTER,
                                         msg_str,
-                                        FontId::monospace(12.0 * s),
-                                        p.text_primary,
+                                        FontId::monospace(11.5 * s),
+                                        msg_color,
                                     );
                                 }
                             }
@@ -1289,71 +1458,74 @@ impl eframe::App for NekoLogApp {
                             self.selected_entry_idx = Some(idx);
                         }
 
-                        // 5. INSPECTOR DRAWER (When a log entry is selected)
+                        // D) HOLOGRAPHIC INSPECTOR DRAWER
                         if let Some(sel_idx) = self.selected_entry_idx {
                             if let Some(entry) = self.entries.get(sel_idx) {
-                                ui.separator();
+                                let ec = entry.level.color(&p);
+                                ui.add_space(4.0);
                                 ui.push_id("inspector_drawer", |ui| {
                                     egui::Frame::none()
                                         .fill(p.bg_card)
-                                        .rounding(Rounding::same(8.0))
-                                        .stroke(Stroke::new(1.0_f32, p.accent_pink))
-                                        .inner_margin(egui::Margin::symmetric(12.0, 10.0))
+                                        .rounding(Rounding::same(10.0))
+                                        .stroke(Stroke::new(1.4_f32, ec))
+                                        .inner_margin(egui::Margin::symmetric(14.0, 10.0))
                                         .show(ui, |ui| {
-                                            ui.horizontal(|ui| {
+                                            ui.horizontal_wrapped(|ui| {
                                                 ui.label(
-                                                    RichText::new("🔍 LOG ENTRY INSPECTOR")
-                                                        .font(FontId::proportional(13.0))
+                                                    RichText::new("🔮 HOLOGRAPHIC LOG INSPECTOR")
+                                                        .font(FontId::proportional(13.5 * s))
                                                         .color(p.accent_pink)
                                                         .strong(),
                                                 );
-
-                                                let badge_str = format!("{}  Kaomoji: {}", entry.level.anime_badge(), entry.level.anime_kaomoji());
-                                                ui.colored_label(entry.level.color(&p), badge_str);
+                                                ui.colored_label(ec, RichText::new(format!("{}  {}", entry.level.anime_badge(), entry.level.anime_kaomoji())).strong());
 
                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                                    if ui.button("✖ Close Inspector").clicked() {
+                                                    if ui.button("✖ Close").clicked() {
                                                         self.selected_entry_idx = None;
                                                     }
-
-                                                    if ui.button("📋 Copy Raw").clicked() {
+                                                    if ui.button("📋 Copy JSON").clicked() {
+                                                        if let Ok(j) = serde_json::to_string_pretty(entry) {
+                                                            ui.output_mut(|o| o.copied_text = j);
+                                                            self.notification = Some(("🌸 Copied JSON entry to clipboard!".into(), 3.0));
+                                                        }
+                                                    }
+                                                    if ui.button("📄 Copy Raw").clicked() {
                                                         ui.output_mut(|o| o.copied_text = entry.raw.clone());
-                                                        self.notification = Some(("🌸 Copied log line to clipboard! ✨".into(), 3.0));
+                                                        self.notification = Some(("🌸 Copied raw log line to clipboard!".into(), 3.0));
                                                     }
                                                 });
                                             });
 
-                                            ui.horizontal(|ui| {
-                                                ui.label(format!("Line: #{}", entry.line_number));
+                                            ui.add_space(4.0);
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.colored_label(p.accent_purple, format!("LINE #{}", entry.line_number));
                                                 ui.separator();
-                                                ui.label(format!("Timestamp: {}", entry.timestamp));
+                                                ui.colored_label(p.accent_cyan, format!("TIME: {}", entry.timestamp));
                                                 ui.separator();
-                                                ui.label(format!("Unit/Service: {}", entry.service));
+                                                ui.colored_label(p.accent_yellow, format!("UNIT: {}", entry.service));
                                             });
 
                                             ui.add_space(4.0);
 
-                                            // Mascot advice / diagnostic speech
                                             let anime_analysis = match entry.level {
                                                 LogLevel::Fatal | LogLevel::Critical => {
-                                                    "💥 (ノ°Д°）ノ Neko-chan says: \"Eeeek! A critical crash or kernel panic occurred! Verify daemon dependencies and hardware memory immediately!\""
+                                                    "💥 (ノ°Д°）ノ Neko-chan: \"Critical crash or kernel panic detected! Inspect daemon dependencies and memory right away!\""
                                                 }
                                                 LogLevel::Error => {
-                                                    "🔥 (ノ°Д°）ノ Neko-chan says: \"Senpai! This service failed or returned an error status! Check permissions, socket files, or configuration syntax.\""
+                                                    "🔥 (ノ°Д°）ノ Neko-chan: \"Service error detected! Check permissions, sockets, or config syntax.\""
                                                 }
                                                 LogLevel::Warn => {
-                                                    "⚡ (；^ω^) Neko-chan says: \"Warning detected! It's not crashing yet, but keep an eye on resource consumption or deprecation warnings!\""
+                                                    "⚡ (；^ω^) Neko-chan: \"Warning! Not crashing yet, keep an eye on resources or retries.\""
                                                 }
                                                 _ => {
-                                                    "🌸 (✿◠‿◠) Neko-chan says: \"Standard operating message! Everything looks healthy and fluffy nya~\""
+                                                    "🌸 (✿◠‿◠) Neko-chan: \"System message nominal and healthy nya~\""
                                                 }
                                             };
-                                            ui.colored_label(entry.level.color(&p), anime_analysis);
+                                            ui.colored_label(ec, anime_analysis);
 
                                             ui.add_space(4.0);
 
-                                            // Full message box
-                                            ScrollArea::vertical().max_height(90.0).show(ui, |ui| {
+                                            ScrollArea::vertical().max_height(95.0).show(ui, |ui| {
                                                 ui.add(
                                                     TextEdit::multiline(&mut entry.raw.as_str())
                                                         .font(TextStyle::Monospace)
@@ -1563,6 +1735,147 @@ impl eframe::App for NekoLogApp {
             if close_dialog {
                 self.updater.show_update_dialog = false;
             }
+        }
+
+        // 8. RUN NEW TASK MODAL DIALOG
+        if self.show_run_task {
+            let mut close_run = false;
+            egui::Window::new("▶ Run New Task // 新規タスク実行")
+                .collapsible(false)
+                .resizable(false)
+                .default_size(vec2(420.0, 150.0))
+                .anchor(egui::Align2::CENTER_CENTER, vec2(0.0, 0.0))
+                .show(ctx, |ui| {
+                    ui.label(RichText::new("Enter a Linux command or application to launch:").color(p.text_primary));
+                    ui.add_space(6.0);
+                    let resp = ui.add(
+                        TextEdit::singleline(&mut self.run_task_cmd)
+                            .hint_text("e.g. firefox, kitty, htop, xterm...")
+                            .desired_width(ui.available_width()),
+                    );
+                    let enter_pressed = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        let launch_clicked = ui.button(RichText::new("🚀 Launch").color(Color32::BLACK).strong()).clicked();
+                        if (launch_clicked || enter_pressed) && !self.run_task_cmd.trim().is_empty() {
+                            let cmd = self.run_task_cmd.trim().to_string();
+                            match Command::new("sh").arg("-c").arg(&cmd).spawn() {
+                                Ok(_) => self.notification = Some((format!("🚀 Launched: {}", cmd), 4.0)),
+                                Err(e) => self.notification = Some((format!("⚠️ Launch failed: {}", e), 5.0)),
+                            }
+                            self.run_task_cmd.clear();
+                            close_run = true;
+                        }
+                        if ui.button("Cancel").clicked() {
+                            close_run = true;
+                        }
+                    });
+                });
+            if close_run {
+                self.show_run_task = false;
+            }
+        }
+
+        // 9. FLOATING SETTINGS DIALOG (App remains usable while open!)
+        if self.show_settings {
+            let mut open = self.show_settings;
+            egui::Window::new("⚙ NekoLog & Neko Manager Settings // 設定")
+                .open(&mut open)
+                .collapsible(true)
+                .resizable(true)
+                .default_size(vec2(520.0, 380.0))
+                .show(ctx, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        for (tab, label) in [
+                            (SettingsTab::Appearance, "🎨 Appearance"),
+                            (SettingsTab::General, "🏠 General"),
+                            (SettingsTab::Performance, "📈 Performance"),
+                            (SettingsTab::Processes, "⚡ Processes"),
+                            (SettingsTab::About, "ℹ️ About"),
+                        ] {
+                            let active = self.settings_tab == tab;
+                            let btn = if active {
+                                egui::Button::new(RichText::new(label).color(Color32::BLACK).strong()).fill(p.accent_cyan)
+                            } else {
+                                egui::Button::new(label).fill(p.bg_card)
+                            };
+                            if ui.add(btn).clicked() {
+                                self.settings_tab = tab;
+                            }
+                        }
+                    });
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    match self.settings_tab {
+                        SettingsTab::Appearance => {
+                            ui.label(RichText::new("Theme Palette").color(p.accent_pink).strong());
+                            ui.horizontal_wrapped(|ui| {
+                                for theme in ThemeMode::ALL {
+                                    if ui.selectable_value(&mut self.theme_mode, theme, theme.name()).clicked() {
+                                        configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                                    }
+                                }
+                            });
+                            ui.add_space(10.0);
+                            ui.label(RichText::new("UI Text Scale").color(p.accent_cyan).strong());
+                            if ui.add(egui::Slider::new(&mut self.text_scale, 0.75..=1.60).suffix("x")).changed() {
+                                configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                            }
+                            if ui.button("Reset Text Scale to 100%").clicked() {
+                                self.text_scale = 1.0;
+                                configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                            }
+                            ui.add_space(10.0);
+                            ui.checkbox(&mut self.particles.enabled, "🌸 Enable Sakura Blossom & Sparkle Particles");
+                        }
+                        SettingsTab::General => {
+                            ui.checkbox(&mut self.show_sidebar, "Show Left Sidebar Navigation");
+                            ui.add_space(6.0);
+                            ui.label(RichText::new("Default Workspace Mode:").color(p.accent_purple).strong());
+                            ui.horizontal(|ui| {
+                                ui.selectable_value(&mut self.default_mode, AppMode::Logs, "📜 Logs Viewer");
+                                ui.selectable_value(&mut self.default_mode, AppMode::TaskManager, "⚡ Neko Manager");
+                            });
+                            ui.add_space(8.0);
+                            if ui.button("📌 Install / Update Desktop Menu Entry").clicked() {
+                                match crate::updater::install_to_desktop_menu() {
+                                    Ok(msg) => self.notification = Some((msg, 5.0)),
+                                    Err(e) => self.notification = Some((format!("⚠️ {}", e), 5.0)),
+                                }
+                            }
+                        }
+                        SettingsTab::Performance => {
+                            ui.label(RichText::new("Telemetry Refresh Interval").color(p.accent_cyan).strong());
+                            ui.add(egui::Slider::new(&mut self.task_mgr.refresh_interval_secs, 0.5..=3.0).suffix(" s"));
+                            ui.add_space(8.0);
+                            ui.checkbox(&mut self.task_mgr.temp_fahrenheit, "Display Temperatures in Fahrenheit (°F)");
+                            ui.add_space(8.0);
+                            if ui.button("🔄 Rescan All Hardware Now").clicked() {
+                                self.task_mgr.telemetry.refresh_hardware_inventory();
+                                self.notification = Some(("✨ Hardware inventory rescanned!".into(), 3.0));
+                            }
+                        }
+                        SettingsTab::Processes => {
+                            if ui.checkbox(&mut self.task_mgr.hide_kernel_threads, "Hide Kernel Threads (kworker / ppid=2)").changed() {
+                                self.task_mgr.apply_process_filter_and_sort();
+                            }
+                            ui.add_space(6.0);
+                            ui.colored_label(p.text_muted, "Tip: Right-click any process in Neko Manager for End Task, Force Kill, Pause, Resume, Priority (nice), and Copy Info.");
+                        }
+                        SettingsTab::About => {
+                            ui.label(RichText::new(format!("🌸 NekoLog & Neko Manager v{}", self.updater.current_version)).font(FontId::proportional(15.0 * s)).color(p.accent_pink).strong());
+                            ui.label("Free, open-source, pure-Rust Linux Log Viewer, System Monitor & Hardware Inspector.");
+                            ui.colored_label(p.text_muted, format!("Architecture: {} · Repo: github.com/0xM4mba/Neko-Log", std::env::consts::ARCH));
+                            ui.add_space(8.0);
+                            if ui.button("🔄 Check for Updates").clicked() {
+                                self.updater.start_check();
+                                self.updater.show_update_dialog = true;
+                            }
+                        }
+                    }
+                });
+            self.show_settings = open;
         }
 
         // Request repaint for smooth 60 FPS animations (mascot blinking, breathing, tail sway, sakura particles)

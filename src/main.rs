@@ -4,6 +4,7 @@ mod log_entry;
 mod log_source;
 mod mascot;
 mod particles;
+mod system_panels;
 mod theme;
 mod updater;
 mod task_manager;

@@ -57,7 +57,7 @@ jobs:
 
           TAG_NAME="${{ github.ref_name }}"
           if [ -z "$TAG_NAME" ]; then
-            TAG_NAME="v1.3.0"
+            TAG_NAME="v2.0.0"
           fi
 
           echo "Packaging neko-log-${TAG_NAME}.AppImage..."
@@ -74,20 +74,25 @@ jobs:
             neko-log-v1.AppImage
           name: Release ${{ github.ref_name }}
           body: |
-            🌸 **NekoLog (ログニャン) - Anime Linux Log Viewer & Neko Manager**
+            🌸 **NekoLog (ログニャン) - Futuristic Anime Linux Log Viewer & Neko Manager**
             
             ### ✨ What's New in ${{ github.ref_name }}:
-            - 📈 **Expanded CPU, GPU & System Graphs**:
-              - **CPU Graphs**: 60s sparklines for Total CPU Utilization (%), Average CPU Clock Speed (GHz), and CPU Package Temperature!
-              - **Per-GPU Graphs**: Dedicated 60s sparklines for every detected GPU (NVIDIA, AMD, Intel) showing GPU Core Load (%), VRAM Usage (MB), Temperature, and Core Clock (MHz).
-              - **Network & Disk Graphs**: Separate 60s sparklines for Memory %, Network RX/TX, and Disk Read/Write throughput.
-            - 🌡️ **New Thermals & Heatup Culprit Finder Tab (`🌡️ Thermals & Heat`)**:
-              - **Thermal Health Banner & `°C / °F` Toggle**: Live Peak Sensor, CPU Package, and GPU temperatures with Neko-chan overheat alerts.
-              - **Live Temperature Graphs (60s)**: Rolling thermal curves for CPU, Peak System Sensor, and GPUs.
-              - **Heatup Culprit Finder**: Ranks running apps and processes causing system heatup by combining sustained CPU burn, active GPU compute/render usage (`nvidia-smi pmon`), and threads — with instant **`⏸ Pause`**, **`🛑 End Task`**, and **`🔥 Force Kill`** buttons!
-              - **Cooling Fans & All Thermal Sensors**: Displays fan RPMs and live `/sys/class/hwmon` thermal gauges across cores, NVMe SSDs, and RAM DIMMs.
-            - 🖥️ **Complete Hardware Specs & Adjustable Text Size**:
-              - Full CPU, GPU, Motherboard/BIOS, Drives, Network, Battery & Audio specs + **`A-` / `A+`** UI text scaling (`Ctrl + +` / `Ctrl + -`).
+            - 🔮 **Futuristic Cyber-Anime Logs HUD**:
+              - Rebuilt the Logs Viewer with glowing **KPI Telemetry Pills** (`TOTAL`, `SHOWING`, `ERRORS`, `WARN`, `RATE`) and a live **Severity Pulse Bar**.
+              - Sleek translucent **card-style log rows** with glowing left neon severity stripes, pill badges, cyan timestamp chips, deterministic per-service neon colors, and semantic message highlighting.
+              - Upgraded **Holographic Inspector Drawer** with `Copy Raw`, `Copy JSON`, metadata chips, and Neko-chan diagnostic alerts.
+            - 🏠 **Complete Neko Manager Suite (All 10 Sections)**:
+              - **Summary Dashboard**: Clickable resource cards with mini live sparklines (CPU, Memory, GPU, Disk, Network, System/Thermals) + Top CPU/Memory consumers.
+              - **Processes**: Searchable/sortable table with **Hide Kernel Threads**, and **Right-Click Context Menu** (`End Task`, `Force Kill`, `Pause`, `Resume`, `Set Priority / nice`, `Copy Process Info`).
+              - **Performance**: 60s CPU, per-GPU, Memory, Network RX/TX, Disk R/W graphs, and per-core utilization bars.
+              - **Thermals & Heat**: `°C / °F` toggle, temperature trend graphs, fan RPMs, hwmon sensors, and **Heatup Culprit Finder**.
+              - **Startup Apps**: Manage XDG autostart entries (`~/.config/autostart` & `/etc/xdg/autostart`) with Enable/Disable toggles.
+              - **Users & Sessions**: Active sessions grouped with per-user CPU/RAM usage and expandable process lists.
+              - **Details**: Advanced PID/PPID/Nice/Threads/Executable Path inspection with priority controls.
+              - **Services**: Multi-manager service control (`systemd`, `runit`, `sysvinit`) with Start, Stop, Restart, and filtering.
+              - **Disks & System Info**: Storage partitions, CPU, GPU, Motherboard/BIOS, RAM, Drives, Network, Battery & Audio specs.
+            - ⚙ **Floating Settings Dialog, Run Task & Collapsible Sidebar**:
+              - Toggle sidebar visibility (`◀`/`▶`), launch apps via **`▶ Run Task`**, and configure Themes, Text Scale, Refresh Interval, Temperature Units, and Kernel Thread visibility from the floating **`⚙ Settings`** window.
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.
