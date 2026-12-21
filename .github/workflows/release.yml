@@ -57,7 +57,7 @@ jobs:
 
           TAG_NAME="${{ github.ref_name }}"
           if [ -z "$TAG_NAME" ]; then
-            TAG_NAME="v2.0.1"
+            TAG_NAME="v3.0.0"
           fi
 
           echo "Packaging neko-log-${TAG_NAME}.AppImage..."
@@ -72,19 +72,21 @@ jobs:
           files: |
             neko-log-${{ github.ref_name }}.AppImage
             neko-log-v1.AppImage
-          name: bug fix — Log Bookmarks & Jump to Latest Error (${{ github.ref_name }})
+          name: NekoLog ${{ github.ref_name }} — Full Anime Linux Log Analyst
           body: |
-            🛠️ **bug fix — Log Bookmarks & Jump to Latest Error (same version: ${{ github.ref_name }})**
+            🌸 **NekoLog ${{ github.ref_name }} — Full Anime Linux Log Analyst**
             
-            ### 🐛 Bug Fixes:
-            - **UTF-8 Safe Truncation**: Fixed potential panics when truncating log timestamps, service names, or messages containing emoji / CJK / multi-byte Unicode characters.
-            - **Exact Column Header Alignment**: Aligned `#`, `LEVEL`, `TIMESTAMP`, `UNIT / SOURCE`, and `TELEMETRY MESSAGE` headers directly with the cyber-glass log cards.
-            - **Stale Bookmark Cleanup**: Automatically clears pinned log indices on Clear, Reload, or switching log sources.
-            - **Color Alpha Blending Fix**: Keeps all translucent yellow, cyan, green, and pink boxes crisp and readable.
+            ### 🔄 Major Change:
+            - **Removed Task Manager / Neko Manager** (`src/task_manager.rs`, `src/system_panels.rs`, and the `libc` dependency) to focus 100% on being a fast, lightweight, pure-Rust **Log Analyst**.
             
-            ### ✨ New Feature Added:
-            - **⭐ Log Bookmarks (Pin Important Lines)**: Right-click any log line or click `⭐ Pin` / `★ Unpin` in the Holographic Inspector Drawer to bookmark entries. Filter instantly with **`⭐ Pinned (N)`**.
-            - **⚡ Jump to Latest Error**: Click **`⚡ Latest Error`** in the Logs HUD bar to jump directly to and inspect the newest error/critical/fatal log entry.
+            ### ✨ New Log Analyst Suite:
+            - **📊 Analytics Dashboard**: Severity distribution bars, log volume & error timeline histogram, anomaly summary banner, top noisy units/services (click to filter), and **deduplicated recurring error signatures** with occurrence counts & jump links.
+            - **🔍 Pattern & IoC Extractor**: Automatically extracts and counts **IPv4 addresses**, **HTTP status codes**, **URLs**, **file paths**, **auth/user mentions**, and **PIDs**. Click any item to filter Live Stream immediately or copy to clipboard.
+            - **⭐ Bookmarks & Analyst Notes**: Dedicated tab to review pinned log lines, add per-entry investigation notes, jump back to Live Stream, and export findings.
+            - **🚫 Negative / Exclude Filter (`NOT:`)**: Comma-separated exclusion filter right in the Live Stream search HUD bar.
+            - **🔮 ±3 Context Lines in Inspector Drawer**: Toggle surrounding log lines directly around the selected entry.
+            - **📊 CSV & 📝 Markdown Report Exports**: Export filtered logs as `JSON`, `TXT`, or `CSV`, or generate a structured `nekolog_analysis_report.md` summary.
+            - **Configurable Log Buffer**: Tune the in-memory ring cap (`5k–100k` lines) inside Settings.
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.

@@ -360,14 +360,14 @@ pub fn install_to_desktop_menu() -> Result<String, String> {
     let desktop_content = format!(
 r#"[Desktop Entry]
 Name=NekoLog (ログニャン)
-GenericName=Anime Linux Log Viewer & Neko Manager
-Comment=Kawaii & Fun Linux Log Viewer and Neko Manager System Monitor
+GenericName=Anime Linux Log Analyst
+Comment=Futuristic Anime-Style Linux Log Analyst with Live Streaming, Analytics, Pattern/IoC Extraction & Reporting
 Exec={}
 Icon=nekolog
 Terminal=false
 Type=Application
-Categories=System;Monitor;Utility;
-Keywords=log;logs;viewer;journalctl;syslog;taskmanager;process;monitor;cpu;anime;neko;
+Categories=System;Utility;
+Keywords=log;logs;analyst;viewer;journalctl;syslog;dmesg;ioc;analytics;anime;neko;
 StartupNotify=true
 StartupWMClass=nekolog
 "#, target_bin.display());

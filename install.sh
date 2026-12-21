@@ -2,7 +2,7 @@
 set -e
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-echo "🌸 Installing / Updating NekoLog (ログニャン) - Anime Linux Log Viewer & Task Manager..."
+echo "🌸 Installing / Updating NekoLog (ログニャン) - Anime Linux Log Analyst..."
 
 TARGET_BIN_DIR="$HOME/.local/bin"
 TARGET_APP_DIR="$HOME/.local/share/applications"
@@ -39,14 +39,14 @@ fi
 cat << EOF > "$TARGET_APP_DIR/nekolog.desktop"
 [Desktop Entry]
 Name=NekoLog (ログニャン)
-GenericName=Anime Linux Log Viewer & Neko Manager
-Comment=Kawaii & Fun Linux Log Viewer and Neko Manager System Monitor
+GenericName=Anime Linux Log Analyst
+Comment=Futuristic Anime-Style Linux Log Analyst with Live Streaming, Analytics, Pattern/IoC Extraction & Reporting
 Exec=$TARGET_BIN_DIR/nekolog
 Icon=nekolog
 Terminal=false
 Type=Application
-Categories=System;Monitor;Utility;
-Keywords=log;logs;viewer;journalctl;syslog;taskmanager;process;monitor;cpu;anime;neko;
+Categories=System;Utility;
+Keywords=log;logs;analyst;viewer;journalctl;syslog;dmesg;ioc;analytics;anime;neko;
 StartupNotify=true
 StartupWMClass=nekolog
 EOF

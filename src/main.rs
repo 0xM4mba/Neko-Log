@@ -1,13 +1,12 @@
 mod app;
 mod file_dialog;
+mod log_analyst;
 mod log_entry;
 mod log_source;
 mod mascot;
 mod particles;
-mod system_panels;
 mod theme;
 mod updater;
-mod task_manager;
 
 use app::NekoLogApp;
 use egui::Vec2;
@@ -20,7 +19,7 @@ fn main() -> eframe::Result<()> {
     let native_options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_app_id("nekolog")
-            .with_title("🌸 NekoLog // ログニャン - Anime Linux Log Viewer & Neko Manager")
+            .with_title("🌸 NekoLog // ログニャン - Anime Linux Log Analyst")
             .with_inner_size(Vec2::new(1220.0, 780.0))
             .with_min_inner_size(Vec2::new(720.0, 460.0))
             .with_icon(icon),
