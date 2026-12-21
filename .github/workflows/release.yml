@@ -72,15 +72,19 @@ jobs:
           files: |
             neko-log-${{ github.ref_name }}.AppImage
             neko-log-v1.AppImage
-          name: Error Fix Release ${{ github.ref_name }}
+          name: bug fix — Log Bookmarks & Jump to Latest Error (${{ github.ref_name }})
           body: |
-            🛠️ **NekoLog & Neko Manager ${{ github.ref_name }} — Error Fix Release**
+            🛠️ **bug fix — Log Bookmarks & Jump to Latest Error (same version: ${{ github.ref_name }})**
             
-            ### 🐛 Fixed in this Error Fix Release:
-            - **Fixed unreadable opaque yellow, cyan, green, and pink boxes** in the Logs Viewer (`LEVEL` pills, `UNIT / SOURCE` pills, `WARN` / `ERROR` row tints, and selection highlights).
-            - Replaced invalid `Color32::from_rgba_premultiplied` calls with `Color32::from_rgba_unmultiplied` across the entire UI (`app.rs`, `task_manager.rs`, `theme.rs`, `mascot.rs`, `particles.rs`, `log_entry.rs`, `system_panels.rs`).
-            - Sakura petals, sparkles, sparkline fills, and neon borders now render properly translucent and crisp with high text contrast.
-            - Added subtle borders to `UNIT / SOURCE` pills for sharper readability.
+            ### 🐛 Bug Fixes:
+            - **UTF-8 Safe Truncation**: Fixed potential panics when truncating log timestamps, service names, or messages containing emoji / CJK / multi-byte Unicode characters.
+            - **Exact Column Header Alignment**: Aligned `#`, `LEVEL`, `TIMESTAMP`, `UNIT / SOURCE`, and `TELEMETRY MESSAGE` headers directly with the cyber-glass log cards.
+            - **Stale Bookmark Cleanup**: Automatically clears pinned log indices on Clear, Reload, or switching log sources.
+            - **Color Alpha Blending Fix**: Keeps all translucent yellow, cyan, green, and pink boxes crisp and readable.
+            
+            ### ✨ New Feature Added:
+            - **⭐ Log Bookmarks (Pin Important Lines)**: Right-click any log line or click `⭐ Pin` / `★ Unpin` in the Holographic Inspector Drawer to bookmark entries. Filter instantly with **`⭐ Pinned (N)`**.
+            - **⚡ Jump to Latest Error**: Click **`⚡ Latest Error`** in the Logs HUD bar to jump directly to and inspect the newest error/critical/fatal log entry.
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.

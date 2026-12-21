@@ -53,6 +53,8 @@ pub struct NekoLogApp {
     entries: Vec<LogEntry>,
     filtered_indices: Vec<usize>,
     selected_entry_idx: Option<usize>,
+    bookmarked_indices: HashSet<usize>,
+    show_bookmarked_only: bool,
     search_query: String,
     use_regex: bool,
     level_filters: HashSet<LogLevel>,
@@ -125,6 +127,8 @@ impl NekoLogApp {
             entries: Vec::new(),
             filtered_indices: Vec::new(),
             selected_entry_idx: None,
+            bookmarked_indices: HashSet::new(),
+            show_bookmarked_only: false,
             search_query: String::new(),
             use_regex: false,
             level_filters,
@@ -162,6 +166,11 @@ impl NekoLogApp {
 
         self.filtered_indices.clear();
         for (idx, entry) in self.entries.iter().enumerate() {
+            // Bookmark-only filter
+            if self.show_bookmarked_only && !self.bookmarked_indices.contains(&idx) {
+                continue;
+            }
+
             // Level filter
             if !self.level_filters.contains(&entry.level) {
                 continue;
@@ -528,6 +537,7 @@ impl eframe::App for NekoLogApp {
                             let src = self.log_mgr.current_source.clone();
                             let stream = self.log_mgr.is_streaming;
                             self.entries.clear();
+                            self.bookmarked_indices.clear();
                             self.error_count = 0;
                             self.warn_count = 0;
                             self.log_mgr.switch_source(src, stream);
@@ -537,6 +547,7 @@ impl eframe::App for NekoLogApp {
                         if ui.button("🧹 Clear").clicked() {
                             self.entries.clear();
                             self.filtered_indices.clear();
+                            self.bookmarked_indices.clear();
                             self.error_count = 0;
                             self.warn_count = 0;
                             self.selected_entry_idx = None;
@@ -1268,6 +1279,35 @@ impl eframe::App for NekoLogApp {
 
                                     ui.separator();
                                     ui.checkbox(&mut self.auto_scroll_to_bottom, "📌 Follow Tail");
+
+                                    // Bookmarked Filter Toggle
+                                    let bm_label = format!("⭐ Pinned ({})", self.bookmarked_indices.len());
+                                    let bm_btn = egui::Button::new(
+                                        RichText::new(bm_label)
+                                            .font(FontId::proportional(11.5 * s))
+                                            .color(if self.show_bookmarked_only { Color32::BLACK } else { p.accent_yellow })
+                                            .strong(),
+                                    )
+                                    .fill(if self.show_bookmarked_only { p.accent_yellow } else { p.bg_dark });
+                                    if ui.add(bm_btn).on_hover_text("Show only bookmarked/pinned log lines").clicked() {
+                                        self.show_bookmarked_only = !self.show_bookmarked_only;
+                                        self.recompute_filters();
+                                    }
+
+                                    // Jump to Latest Error Button
+                                    if ui.button(RichText::new("⚡ Latest Error").font(FontId::proportional(11.5 * s)).color(p.accent_red).strong())
+                                        .on_hover_text("Jump to and inspect the newest error/critical/fatal log entry")
+                                        .clicked()
+                                    {
+                                        if let Some(&err_idx) = self.filtered_indices.iter().rev().find(|&&i| {
+                                            self.entries.get(i).map(|e| matches!(e.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal)).unwrap_or(false)
+                                        }) {
+                                            self.selected_entry_idx = Some(err_idx);
+                                            self.notification = Some(("⚡ Jumped to latest error entry!".into(), 3.0));
+                                        } else {
+                                            self.notification = Some(("🌸 No errors in the current filtered view!".into(), 3.0));
+                                        }
+                                    }
                                 });
                             });
 
@@ -1278,24 +1318,21 @@ impl eframe::App for NekoLogApp {
                         let col_s = s.max(1.0);
                         let num_rows = self.filtered_indices.len();
                         let mut clicked_entry_idx: Option<usize> = None;
+                        let mut toggle_bookmark_idx: Option<usize> = None;
 
                         let scroll_area = ScrollArea::vertical()
                             .auto_shrink([false; 2])
                             .stick_to_bottom(self.auto_scroll_to_bottom);
 
-                        // Subtle neon column header ribbon
-                        ui.horizontal(|ui| {
-                            ui.add_space(10.0);
-                            ui.label(RichText::new("#").font(FontId::monospace(10.5 * s)).color(p.accent_purple).strong());
-                            ui.add_space(46.0 * col_s);
-                            ui.label(RichText::new("LEVEL").font(FontId::monospace(10.5 * s)).color(p.accent_pink).strong());
-                            ui.add_space(56.0 * col_s);
-                            ui.label(RichText::new("TIMESTAMP").font(FontId::monospace(10.5 * s)).color(p.accent_cyan).strong());
-                            ui.add_space(88.0 * col_s);
-                            ui.label(RichText::new("UNIT / SOURCE").font(FontId::monospace(10.5 * s)).color(p.accent_yellow).strong());
-                            ui.add_space(60.0 * col_s);
-                            ui.label(RichText::new("TELEMETRY MESSAGE").font(FontId::monospace(10.5 * s)).color(p.text_muted).strong());
-                        });
+                        // Exact-aligned neon column header ribbon
+                        let (hdr_rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0 * s), egui::Sense::hover());
+                        let hp = ui.painter_at(hdr_rect);
+                        let hy = hdr_rect.center().y;
+                        hp.text(Pos2::new(hdr_rect.left() + 11.0, hy), egui::Align2::LEFT_CENTER, "#", FontId::monospace(10.5 * s), p.accent_purple);
+                        hp.text(Pos2::new(hdr_rect.left() + 66.0 * col_s, hy), egui::Align2::LEFT_CENTER, "LEVEL", FontId::monospace(10.5 * s), p.accent_pink);
+                        hp.text(Pos2::new(hdr_rect.left() + 159.0 * col_s, hy), egui::Align2::LEFT_CENTER, "TIMESTAMP", FontId::monospace(10.5 * s), p.accent_cyan);
+                        hp.text(Pos2::new(hdr_rect.left() + 308.0 * col_s, hy), egui::Align2::LEFT_CENTER, "UNIT / SOURCE", FontId::monospace(10.5 * s), p.accent_yellow);
+                        hp.text(Pos2::new(hdr_rect.left() + 458.0 * col_s, hy), egui::Align2::LEFT_CENTER, "TELEMETRY MESSAGE", FontId::monospace(10.5 * s), p.text_muted);
                         ui.add_space(2.0);
 
                         scroll_area.show_rows(ui, row_height, num_rows, |ui, row_range| {
@@ -1303,6 +1340,7 @@ impl eframe::App for NekoLogApp {
                                 let entry_idx = self.filtered_indices[row_idx];
                                 if let Some(entry) = self.entries.get(entry_idx) {
                                     let is_selected = self.selected_entry_idx == Some(entry_idx);
+                                    let is_bookmarked = self.bookmarked_indices.contains(&entry_idx);
                                     let level_color = entry.level.color(&p);
 
                                     let (rect, row_resp) = ui.allocate_exact_size(
@@ -1313,6 +1351,19 @@ impl eframe::App for NekoLogApp {
                                     if row_resp.clicked() {
                                         clicked_entry_idx = Some(entry_idx);
                                     }
+                                    let raw_for_ctx = entry.raw.clone();
+                                    let bm_for_ctx = is_bookmarked;
+                                    row_resp.context_menu(|ui| {
+                                        let label = if bm_for_ctx { "☆ Unpin Bookmark" } else { "⭐ Pin Bookmark" };
+                                        if ui.button(label).clicked() {
+                                            toggle_bookmark_idx = Some(entry_idx);
+                                            ui.close_menu();
+                                        }
+                                        if ui.button("📄 Copy Raw Line").clicked() {
+                                            ui.output_mut(|o| o.copied_text = raw_for_ctx.clone());
+                                            ui.close_menu();
+                                        }
+                                    });
 
                                     let card_rect = rect.shrink2(vec2(1.0, 2.0));
                                     let row_painter = ui.painter_at(rect);
@@ -1350,13 +1401,18 @@ impl eframe::App for NekoLogApp {
 
                                     let y = card_rect.center().y;
 
-                                    // 1. Line Number
+                                    // 1. Line Number (+ gold star if bookmarked)
+                                    let line_label = if is_bookmarked {
+                                        format!("★{:>4}", entry.line_number)
+                                    } else {
+                                        format!("{:>5}", entry.line_number)
+                                    };
                                     row_painter.text(
                                         Pos2::new(card_rect.left() + 10.0, y),
                                         egui::Align2::LEFT_CENTER,
-                                        format!("{:>5}", entry.line_number),
+                                        line_label,
                                         FontId::monospace(10.8 * s),
-                                        p.text_muted,
+                                        if is_bookmarked { p.accent_yellow } else { p.text_muted },
                                     );
 
                                     // 2. Severity Pill Badge
@@ -1382,13 +1438,11 @@ impl eframe::App for NekoLogApp {
                                         level_color,
                                     );
 
-                                    // 3. Timestamp Chip
-                                    let ts_str = if entry.timestamp.len() > 19 {
-                                        &entry.timestamp[..19]
-                                    } else if entry.timestamp.is_empty() {
-                                        "--:--:--"
+                                    // 3. Timestamp Chip (UTF-8 safe)
+                                    let ts_str = if entry.timestamp.is_empty() {
+                                        "--:--:--".to_string()
                                     } else {
-                                        &entry.timestamp
+                                        truncate_chars(&entry.timestamp, 19)
                                     };
                                     row_painter.text(
                                         Pos2::new(card_rect.left() + 158.0 * col_s, y),
@@ -1398,15 +1452,11 @@ impl eframe::App for NekoLogApp {
                                         p.accent_cyan,
                                     );
 
-                                    // 4. Deterministic Neon Service Tag
+                                    // 4. Deterministic Neon Service Tag (UTF-8 safe)
                                     let svc_hash = entry.service.bytes().fold(0usize, |acc, b| acc.wrapping_add(b as usize));
                                     let svc_palette = [p.accent_yellow, p.accent_purple, p.accent_green, p.accent_pink, p.accent_cyan];
                                     let svc_color = svc_palette[svc_hash % svc_palette.len()];
-                                    let svc_str = if entry.service.len() > 18 {
-                                        format!("{}...", &entry.service[..15])
-                                    } else {
-                                        entry.service.clone()
-                                    };
+                                    let svc_str = truncate_chars(&entry.service, 18);
                                     let svc_pill = egui::Rect::from_min_size(
                                         Pos2::new(card_rect.left() + 306.0 * col_s, y - 9.0 * s),
                                         vec2(138.0 * col_s, 18.0 * s),
@@ -1429,7 +1479,7 @@ impl eframe::App for NekoLogApp {
                                         svc_color,
                                     );
 
-                                    // 5. Message (with subtle semantic color highlight)
+                                    // 5. Message (with subtle semantic color highlight & UTF-8 safe truncation)
                                     let msg_lower = entry.message.to_lowercase();
                                     let msg_color = if msg_lower.contains("panic") || msg_lower.contains("fatal") || msg_lower.contains("segfault") {
                                         Color32::from_rgb(255, 110, 140)
@@ -1443,11 +1493,7 @@ impl eframe::App for NekoLogApp {
                                         p.text_primary
                                     };
                                     let msg_clip_x = card_rect.left() + 456.0 * col_s;
-                                    let msg_str = if entry.message.len() > 160 {
-                                        format!("{}...", &entry.message[..157])
-                                    } else {
-                                        entry.message.clone()
-                                    };
+                                    let msg_str = truncate_chars(&entry.message, 160);
                                     row_painter.text(
                                         Pos2::new(msg_clip_x, y),
                                         egui::Align2::LEFT_CENTER,
@@ -1462,9 +1508,19 @@ impl eframe::App for NekoLogApp {
                         if let Some(idx) = clicked_entry_idx {
                             self.selected_entry_idx = Some(idx);
                         }
+                        if let Some(idx) = toggle_bookmark_idx {
+                            if !self.bookmarked_indices.remove(&idx) {
+                                self.bookmarked_indices.insert(idx);
+                            }
+                            if self.show_bookmarked_only {
+                                self.recompute_filters();
+                            }
+                        }
 
                         // D) HOLOGRAPHIC INSPECTOR DRAWER
                         if let Some(sel_idx) = self.selected_entry_idx {
+                            let is_pinned = self.bookmarked_indices.contains(&sel_idx);
+                            let mut toggle_sel_pin = false;
                             if let Some(entry) = self.entries.get(sel_idx) {
                                 let ec = entry.level.color(&p);
                                 ui.add_space(4.0);
@@ -1487,6 +1543,9 @@ impl eframe::App for NekoLogApp {
                                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                                     if ui.button("✖ Close").clicked() {
                                                         self.selected_entry_idx = None;
+                                                    }
+                                                    if ui.button(if is_pinned { "★ Unpin" } else { "⭐ Pin" }).clicked() {
+                                                        toggle_sel_pin = true;
                                                     }
                                                     if ui.button("📋 Copy JSON").clicked() {
                                                         if let Ok(j) = serde_json::to_string_pretty(entry) {
@@ -1540,6 +1599,14 @@ impl eframe::App for NekoLogApp {
                                         });
                                 });
                             }
+                            if toggle_sel_pin {
+                                if !self.bookmarked_indices.remove(&sel_idx) {
+                                    self.bookmarked_indices.insert(sel_idx);
+                                }
+                                if self.show_bookmarked_only {
+                                    self.recompute_filters();
+                                }
+                            }
                         }
                     }
                     AppMode::TaskManager => {
@@ -1552,6 +1619,7 @@ impl eframe::App for NekoLogApp {
         if let Some(chosen) = self.file_dialog.render(ctx, &p) {
             let src = SourceKind::CustomFile(chosen);
             self.entries.clear();
+            self.bookmarked_indices.clear();
             self.error_count = 0;
             self.warn_count = 0;
             self.selected_entry_idx = None;
@@ -1885,5 +1953,27 @@ impl eframe::App for NekoLogApp {
 
         // Request repaint for smooth 60 FPS animations (mascot blinking, breathing, tail sway, sakura particles)
         ctx.request_repaint();
+    }
+}
+
+fn truncate_chars(s: &str, max_chars: usize) -> String {
+    if s.chars().count() <= max_chars {
+        s.to_string()
+    } else {
+        let keep = max_chars.saturating_sub(3);
+        let prefix: String = s.chars().take(keep).collect();
+        format!("{}...", prefix)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_truncate_chars_utf8_safe() {
+        assert_eq!(truncate_chars("systemd", 10), "systemd");
+        assert_eq!(truncate_chars("🌸ログニャンログニャン", 6), "🌸ログ...");
+        assert_eq!(truncate_chars("abcdefghijklmnop", 8), "abcde...");
     }
 }
