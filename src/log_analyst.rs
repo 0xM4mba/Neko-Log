@@ -42,6 +42,15 @@ pub struct TimelineBucket {
     pub label: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct SecurityFinding {
+    pub category: String,
+    pub severity: &'static str,
+    pub count: usize,
+    pub filter_query: String,
+    pub sample_idx: usize,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct LogAnalysisReport {
     pub total_analyzed: usize,
@@ -50,6 +59,8 @@ pub struct LogAnalysisReport {
     pub total_errors: usize,
     pub total_warns: usize,
     pub error_ratio_pct: f32,
+    pub health_score: u8,
+    pub security_findings: Vec<SecurityFinding>,
     pub top_services: Vec<ServiceStat>,
     pub top_error_signatures: Vec<ErrorSignature>,
     pub timeline: Vec<TimelineBucket>,
@@ -173,6 +184,13 @@ pub fn analyze_entries(entries: &[LogEntry], indices: &[usize]) -> LogAnalysisRe
     let mut total_errors = 0usize;
     let mut total_warns = 0usize;
 
+    // Security & stability quick-audit counters: (count, first_sample_idx)
+    let mut crash_stat: (usize, usize) = (0, 0);
+    let mut auth_fail_stat: (usize, usize) = (0, 0);
+    let mut priv_esc_stat: (usize, usize) = (0, 0);
+    let mut net_fail_stat: (usize, usize) = (0, 0);
+    let mut disk_fail_stat: (usize, usize) = (0, 0);
+
     // Limit heavy regex extraction to the most recent 6,000 entries to stay snappy
     let ioc_start = total.saturating_sub(6_000);
 
@@ -288,6 +306,29 @@ pub fn analyze_entries(entries: &[LogEntry], indices: &[usize]) -> LogAnalysisRe
                 }
             }
         }
+
+        // Security & Stability quick-audit pattern checks
+        let raw_lc = entry.raw.to_lowercase();
+        if raw_lc.contains("panic") || raw_lc.contains("segfault") || raw_lc.contains("oom-kill") || raw_lc.contains("out of memory") || raw_lc.contains("core dump") || raw_lc.contains("sigsegv") || raw_lc.contains("sigabrt") {
+            if crash_stat.0 == 0 { crash_stat.1 = entry_idx; }
+            crash_stat.0 += 1;
+        }
+        if raw_lc.contains("failed password") || raw_lc.contains("authentication failure") || raw_lc.contains("invalid user") || raw_lc.contains("unauthorized") || raw_lc.contains("access denied") {
+            if auth_fail_stat.0 == 0 { auth_fail_stat.1 = entry_idx; }
+            auth_fail_stat.0 += 1;
+        }
+        if raw_lc.contains("sudo") || raw_lc.contains("polkit") || raw_lc.contains("session opened for user root") || raw_lc.contains("uid=0") {
+            if priv_esc_stat.0 == 0 { priv_esc_stat.1 = entry_idx; }
+            priv_esc_stat.0 += 1;
+        }
+        if raw_lc.contains("connection refused") || raw_lc.contains("connection timed out") || raw_lc.contains("network is unreachable") || raw_lc.contains("tls handshake") || raw_lc.contains("name resolution") {
+            if net_fail_stat.0 == 0 { net_fail_stat.1 = entry_idx; }
+            net_fail_stat.0 += 1;
+        }
+        if raw_lc.contains("i/o error") || raw_lc.contains("no space left") || raw_lc.contains("read-only file system") || raw_lc.contains("disk full") || raw_lc.contains("ext4-fs error") {
+            if disk_fail_stat.0 == 0 { disk_fail_stat.1 = entry_idx; }
+            disk_fail_stat.0 += 1;
+        }
     }
 
     let level_counts: Vec<(LogLevel, usize)> = ordered_levels
@@ -309,8 +350,64 @@ pub fn analyze_entries(entries: &[LogEntry], indices: &[usize]) -> LogAnalysisRe
     top_error_signatures.truncate(20);
 
     let error_ratio_pct = (total_errors as f32 / total as f32) * 100.0;
+    let warn_ratio_pct = (total_warns as f32 / total as f32) * 100.0;
     let peak_bucket_count = timeline.iter().map(|b| b.total).max().unwrap_or(0);
     let peak_bucket_errors = timeline.iter().map(|b| b.errors).max().unwrap_or(0);
+
+    let mut security_findings = Vec::new();
+    if crash_stat.0 > 0 {
+        security_findings.push(SecurityFinding {
+            category: "💥 Crashes / Panics / OOM".into(),
+            severity: "CRITICAL",
+            count: crash_stat.0,
+            filter_query: "panic".into(),
+            sample_idx: crash_stat.1,
+        });
+    }
+    if disk_fail_stat.0 > 0 {
+        security_findings.push(SecurityFinding {
+            category: "💾 Disk / Filesystem / I/O Errors".into(),
+            severity: "HIGH",
+            count: disk_fail_stat.0,
+            filter_query: "error".into(),
+            sample_idx: disk_fail_stat.1,
+        });
+    }
+    if auth_fail_stat.0 > 0 {
+        security_findings.push(SecurityFinding {
+            category: "🛡️ Failed Auth / Possible Brute-Force".into(),
+            severity: if auth_fail_stat.0 >= 5 { "HIGH" } else { "MEDIUM" },
+            count: auth_fail_stat.0,
+            filter_query: "failed".into(),
+            sample_idx: auth_fail_stat.1,
+        });
+    }
+    if net_fail_stat.0 > 0 {
+        security_findings.push(SecurityFinding {
+            category: "🌐 Network Timeouts / Refused Connections".into(),
+            severity: "MEDIUM",
+            count: net_fail_stat.0,
+            filter_query: "connection".into(),
+            sample_idx: net_fail_stat.1,
+        });
+    }
+    if priv_esc_stat.0 > 0 {
+        security_findings.push(SecurityFinding {
+            category: "🔑 Privilege / Sudo / Root Events".into(),
+            severity: "INFO",
+            count: priv_esc_stat.0,
+            filter_query: "sudo".into(),
+            sample_idx: priv_esc_stat.1,
+        });
+    }
+
+    // Compute Log Health Score (0..=100)
+    let mut penalty = error_ratio_pct * 2.2 + warn_ratio_pct * 0.6;
+    if crash_stat.0 > 0 { penalty += 22.0; }
+    if disk_fail_stat.0 > 0 { penalty += 15.0; }
+    if auth_fail_stat.0 >= 5 { penalty += 15.0; } else if auth_fail_stat.0 > 0 { penalty += 6.0; }
+    if net_fail_stat.0 >= 5 { penalty += 8.0; }
+    let health_score = (100.0 - penalty).clamp(0.0, 100.0).round() as u8;
 
     let anomaly_summary = if total_errors == 0 && total_warns == 0 {
         format!("Nominal health: 0 errors and 0 warnings across {} log entries ({} units).", total, unique_services)
@@ -338,6 +435,8 @@ pub fn analyze_entries(entries: &[LogEntry], indices: &[usize]) -> LogAnalysisRe
         total_errors,
         total_warns,
         error_ratio_pct,
+        health_score,
+        security_findings,
         top_services,
         top_error_signatures,
         timeline,
@@ -364,10 +463,19 @@ pub fn generate_markdown_report(
     out.push_str("# 🌸 NekoLog Analysis Report\n\n");
     out.push_str(&format!("- **Source:** {}\n", source_name));
     out.push_str(&format!("- **Entries Analyzed:** {}\n", report.total_analyzed));
+    out.push_str(&format!("- **Log Health Score:** {}/100\n", report.health_score));
     out.push_str(&format!("- **Errors / Critical / Fatal:** {} ({:.2}%)\n", report.total_errors, report.error_ratio_pct));
     out.push_str(&format!("- **Warnings:** {}\n", report.total_warns));
     out.push_str(&format!("- **Unique Units / Services:** {}\n\n", report.unique_services));
     out.push_str(&format!("> {}\n\n", report.anomaly_summary));
+
+    if !report.security_findings.is_empty() {
+        out.push_str("## Security & Stability Findings\n\n| Severity | Category | Hits |\n|---|---|---:|\n");
+        for f in &report.security_findings {
+            out.push_str(&format!("| **{}** | {} | {} |\n", f.severity, f.category, f.count));
+        }
+        out.push('\n');
+    }
 
     out.push_str("## Severity Breakdown\n\n| Level | Count |\n|---|---:|\n");
     for (lvl, cnt) in &report.level_counts {
@@ -464,6 +572,20 @@ pub fn render_analytics_view(
                     if ui.button(RichText::new("📝 Export Analysis Report (.md)").font(FontId::proportional(11.5 * s))).clicked() {
                         action = Some(AnalystAction::ExportMarkdownReport);
                     }
+                    if ui.button(RichText::new("📋 Copy Summary").font(FontId::proportional(11.5 * s))).clicked() {
+                        let summary = format!(
+                            "NekoLog Summary | Health: {}/100 | Analyzed: {} | Errors: {} ({:.1}%) | Warnings: {} | Units: {} | Findings: {} | {}",
+                            report.health_score,
+                            report.total_analyzed,
+                            report.total_errors,
+                            report.error_ratio_pct,
+                            report.total_warns,
+                            report.unique_services,
+                            report.security_findings.len(),
+                            report.anomaly_summary,
+                        );
+                        action = Some(AnalystAction::CopyText(summary, "Copied incident summary to clipboard!".into()));
+                    }
                 });
             });
             ui.add_space(4.0);
@@ -480,23 +602,66 @@ pub fn render_analytics_view(
         ui.add_space(8.0);
 
         // KPI Summary Row
+        let health_col = if report.health_score >= 85 {
+            p.accent_green
+        } else if report.health_score >= 60 {
+            p.accent_yellow
+        } else {
+            p.accent_red
+        };
         ui.horizontal_wrapped(|ui| {
             let cards = [
+                ("HEALTH SCORE", format!("{}/100", report.health_score), health_col),
                 ("ANALYZED", format!("{}", report.total_analyzed), p.text_primary),
                 ("ERRORS", format!("{} ({:.1}%)", report.total_errors, report.error_ratio_pct), if report.total_errors > 0 { p.accent_red } else { p.accent_green }),
                 ("WARNINGS", format!("{}", report.total_warns), if report.total_warns > 0 { p.accent_yellow } else { p.text_muted }),
                 ("UNIQUE UNITS", format!("{}", report.unique_services), p.accent_cyan),
-                ("SIGNATURES", format!("{}", report.top_error_signatures.len()), p.accent_purple),
-                ("PEAK BURST", format!("{} / bin", report.peak_bucket_count), p.accent_pink),
+                ("FINDINGS", format!("{}", report.security_findings.len()), if report.security_findings.is_empty() { p.accent_green } else { p.accent_pink }),
+                ("PEAK BURST", format!("{} / bin", report.peak_bucket_count), p.accent_purple),
             ];
             for (title, val, col) in cards {
                 glass_card(p, col).show(ui, |ui| {
-                    ui.set_min_width(120.0);
+                    ui.set_min_width(110.0);
                     ui.label(RichText::new(title).font(FontId::proportional(10.0 * s)).color(p.text_muted).strong());
                     ui.label(RichText::new(val).font(FontId::monospace(14.0 * s)).color(col).strong());
                 });
             }
         });
+
+        // Security & Stability Quick-Audit Card
+        if !report.security_findings.is_empty() {
+            ui.add_space(10.0);
+            glass_card(p, p.accent_pink).show(ui, |ui| {
+                ui.label(
+                    RichText::new("🧪 SECURITY & STABILITY QUICK-AUDIT")
+                        .font(FontId::proportional(12.5 * s))
+                        .color(p.accent_pink)
+                        .strong(),
+                );
+                ui.add_space(4.0);
+                for finding in &report.security_findings {
+                    let fcol = match finding.severity {
+                        "CRITICAL" => p.accent_red,
+                        "HIGH" => Color32::from_rgb(255, 130, 80),
+                        "MEDIUM" => p.accent_yellow,
+                        _ => p.accent_cyan,
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(RichText::new(format!("[{}]", finding.severity)).font(FontId::monospace(10.5 * s)).color(fcol).strong());
+                        ui.label(RichText::new(&finding.category).font(FontId::proportional(11.5 * s)).color(p.text_primary));
+                        ui.label(RichText::new(format!("({} hits)", finding.count)).font(FontId::monospace(10.5 * s)).color(fcol));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            if ui.small_button("Jump").clicked() {
+                                action = Some(AnalystAction::JumpToEntry(finding.sample_idx));
+                            }
+                            if ui.small_button("Filter").clicked() {
+                                action = Some(AnalystAction::FilterByQuery(finding.filter_query.clone()));
+                            }
+                        });
+                    });
+                }
+            });
+        }
 
         ui.add_space(10.0);
 
@@ -760,5 +925,22 @@ mod tests {
         assert_eq!(report.total_analyzed, 0);
         assert_eq!(report.total_errors, 0);
         assert!(report.top_services.is_empty());
+    }
+
+    #[test]
+    fn test_security_findings_and_health_score() {
+        let entries = vec![
+            parse_log_line(1, "2026-12-30T10:00:00Z kernel: kernel panic - not syncing: fatal"),
+            parse_log_line(2, "2026-12-30T10:00:01Z sshd[101]: Failed password for root from 10.0.0.5"),
+            parse_log_line(3, "2026-12-30T10:00:02Z app[202]: connection refused to 127.0.0.1:5432"),
+            parse_log_line(4, "2026-12-30T10:00:03Z systemd[1]: Started healthy.service"),
+        ];
+        let idx = vec![0, 1, 2, 3];
+        let report = analyze_entries(&entries, &idx);
+
+        assert!(report.health_score < 60, "expected low health score, got {}", report.health_score);
+        assert!(report.security_findings.iter().any(|f| f.severity == "CRITICAL"));
+        assert!(report.security_findings.iter().any(|f| f.category.contains("Failed Auth")));
+        assert!(report.security_findings.iter().any(|f| f.category.contains("Network")));
     }
 }

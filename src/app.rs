@@ -35,6 +35,80 @@ pub enum SettingsTab {
     About,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowDensity {
+    Compact,
+    Normal,
+    Relaxed,
+}
+
+impl RowDensity {
+    fn row_height(self, scale: f32) -> f32 {
+        match self {
+            RowDensity::Compact => 23.0 * scale,
+            RowDensity::Normal => 30.0 * scale,
+            RowDensity::Relaxed => 36.0 * scale,
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            RowDensity::Compact => "Compact",
+            RowDensity::Normal => "Normal",
+            RowDensity::Relaxed => "Relaxed",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct FilterPreset {
+    pub name: String,
+    pub query: String,
+    pub exclude: String,
+    pub use_regex: bool,
+    pub builtin: bool,
+}
+
+fn default_filter_presets() -> Vec<FilterPreset> {
+    vec![
+        FilterPreset {
+            name: "🔥 Crashes & Panics".into(),
+            query: "panic|segfault|oom|killed|core dump|fatal|sigsegv|sigabrt".into(),
+            exclude: String::new(),
+            use_regex: true,
+            builtin: true,
+        },
+        FilterPreset {
+            name: "🛡️ Auth & SSH Security".into(),
+            query: "failed password|invalid user|authentication fail|sudo|polkit|denied|unauthorized|ssh".into(),
+            exclude: String::new(),
+            use_regex: true,
+            builtin: true,
+        },
+        FilterPreset {
+            name: "🌐 Network & HTTP Errors".into(),
+            query: "connection refused|timeout|unreachable|dns|tls|ssl|50[0-9]|40[134]".into(),
+            exclude: String::new(),
+            use_regex: true,
+            builtin: true,
+        },
+        FilterPreset {
+            name: "💾 Disk & Hardware".into(),
+            query: "i/o error|ext4|nvme|btrfs|smart|read-only|no space|disk full|thermal|overheat".into(),
+            exclude: String::new(),
+            use_regex: true,
+            builtin: true,
+        },
+        FilterPreset {
+            name: "🔄 Service Restarts".into(),
+            query: "started|stopped|restarting|failed to start|deactivated|exited".into(),
+            exclude: String::new(),
+            use_regex: true,
+            builtin: true,
+        },
+    ]
+}
+
 pub struct NekoLogApp {
     // Active analyst workspace tab & UI chrome
     pub active_tab: AnalystTab,
@@ -45,6 +119,7 @@ pub struct NekoLogApp {
     // Theme & Visuals
     theme_mode: ThemeMode,
     pub text_scale: f32,
+    row_density: RowDensity,
     particles: ParticleSystem,
     mascot: AnimeMascot,
 
@@ -63,6 +138,8 @@ pub struct NekoLogApp {
     selected_service_filter: Option<String>,
     auto_scroll_to_bottom: bool,
     max_buffer_lines: usize,
+    filter_presets: Vec<FilterPreset>,
+    new_preset_name: String,
 
     // Cached Analytics
     analysis_cache: LogAnalysisReport,
@@ -120,6 +197,7 @@ impl NekoLogApp {
 
             theme_mode,
             text_scale,
+            row_density: RowDensity::Normal,
             particles: ParticleSystem::new(),
             mascot: AnimeMascot::new(),
 
@@ -137,6 +215,8 @@ impl NekoLogApp {
             selected_service_filter: None,
             auto_scroll_to_bottom: true,
             max_buffer_lines: 25_000,
+            filter_presets: default_filter_presets(),
+            new_preset_name: String::new(),
 
             analysis_cache: LogAnalysisReport::default(),
             analysis_dirty: true,
@@ -155,7 +235,7 @@ impl NekoLogApp {
             last_frame_time: Instant::now(),
             total_time: 0.0,
             notification: Some((
-                "🌸 Welcome to NekoLog v3.0 — Full Anime Linux Log Analyst! ✨".into(),
+                "🌸 Welcome to NekoLog v3.1 — Full Anime Linux Log Analyst! ✨".into(),
                 5.0,
             )),
             lines_per_second: 0.0,
@@ -173,6 +253,62 @@ impl NekoLogApp {
         self.warn_count = 0;
         self.selected_entry_idx = None;
         self.analysis_dirty = true;
+    }
+
+    fn error_positions_in_view(&self) -> Vec<usize> {
+        self.filtered_indices
+            .iter()
+            .copied()
+            .filter(|&i| {
+                self.entries
+                    .get(i)
+                    .map(|e| matches!(e.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal))
+                    .unwrap_or(false)
+            })
+            .collect()
+    }
+
+    fn jump_error(&mut self, forward: bool) {
+        let errs = self.error_positions_in_view();
+        if errs.is_empty() {
+            self.notification = Some(("🌸 No errors in the current filtered view!".into(), 3.0));
+            return;
+        }
+        let target_pos = match self.selected_entry_idx.and_then(|sel| errs.iter().position(|&i| i == sel)) {
+            Some(cur) => {
+                if forward {
+                    (cur + 1) % errs.len()
+                } else {
+                    (cur + errs.len() - 1) % errs.len()
+                }
+            }
+            None => {
+                if forward { 0 } else { errs.len() - 1 }
+            }
+        };
+        self.selected_entry_idx = Some(errs[target_pos]);
+        self.active_tab = AnalystTab::LiveStream;
+        self.notification = Some((
+            format!("⚡ Error {}/{} selected (Line #{})", target_pos + 1, errs.len(), self.entries[errs[target_pos]].line_number),
+            2.5,
+        ));
+    }
+
+    fn clear_all_filters(&mut self) {
+        self.search_query.clear();
+        self.exclude_query.clear();
+        self.use_regex = false;
+        self.selected_service_filter = None;
+        self.show_bookmarked_only = false;
+        for lvl in [
+            LogLevel::Fatal, LogLevel::Critical, LogLevel::Error,
+            LogLevel::Warn, LogLevel::Notice, LogLevel::Info,
+            LogLevel::Debug, LogLevel::Trace, LogLevel::Unknown,
+        ] {
+            self.level_filters.insert(lvl);
+        }
+        self.recompute_filters();
+        self.notification = Some(("🧹 Cleared all filters (Ctrl+K)".into(), 2.5));
     }
 
     fn ensure_analysis_up_to_date(&mut self) {
@@ -424,8 +560,10 @@ impl eframe::App for NekoLogApp {
         self.mascot.update(dt, self.error_count, self.warn_count, self.entries.len());
         self.updater.update();
 
-        // Keyboard shortcuts: Ctrl + Plus/Minus/0
+        // Keyboard shortcuts: Ctrl + Plus/Minus/0, Ctrl+K, F8 / Shift+F8
         let mut scale_changed = false;
+        let mut clear_filters_hotkey = false;
+        let mut jump_err_hotkey: Option<bool> = None;
         ctx.input(|i| {
             if i.modifiers.ctrl {
                 if i.key_pressed(egui::Key::Plus) || i.key_pressed(egui::Key::Equals) {
@@ -437,11 +575,22 @@ impl eframe::App for NekoLogApp {
                 } else if i.key_pressed(egui::Key::Num0) {
                     self.text_scale = 1.0;
                     scale_changed = true;
+                } else if i.key_pressed(egui::Key::K) {
+                    clear_filters_hotkey = true;
                 }
+            }
+            if i.key_pressed(egui::Key::F8) {
+                jump_err_hotkey = Some(!i.modifiers.shift);
             }
         });
         if scale_changed {
             configure_egui_style(ctx, self.theme_mode, self.text_scale);
+        }
+        if clear_filters_hotkey {
+            self.clear_all_filters();
+        }
+        if let Some(forward) = jump_err_hotkey {
+            self.jump_error(forward);
         }
 
         let s = self.text_scale.clamp(0.75, 1.60);
@@ -779,6 +928,62 @@ impl eframe::App for NekoLogApp {
                         ui.add_space(10.0);
                         ui.separator();
 
+                        ui.label(RichText::new("⚡ INVESTIGATION PRESETS").font(FontId::proportional(12.5)).color(p.accent_pink).strong());
+                        let mut apply_preset: Option<FilterPreset> = None;
+                        let mut delete_preset_idx: Option<usize> = None;
+                        for (idx, preset) in self.filter_presets.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.selectable_label(
+                                    self.search_query == preset.query && self.use_regex == preset.use_regex && !preset.query.is_empty(),
+                                    &preset.name,
+                                ).clicked() {
+                                    apply_preset = Some(preset.clone());
+                                }
+                                if !preset.builtin && ui.small_button("✖").on_hover_text("Remove custom preset").clicked() {
+                                    delete_preset_idx = Some(idx);
+                                }
+                            });
+                        }
+                        if let Some(preset) = apply_preset {
+                            self.search_query = preset.query;
+                            self.exclude_query = preset.exclude;
+                            self.use_regex = preset.use_regex;
+                            self.active_tab = AnalystTab::LiveStream;
+                            self.recompute_filters();
+                            self.notification = Some((format!("⚡ Applied preset: {}", preset.name), 3.0));
+                        }
+                        if let Some(idx) = delete_preset_idx {
+                            self.filter_presets.remove(idx);
+                        }
+                        if !self.search_query.trim().is_empty() {
+                            ui.horizontal(|ui| {
+                                ui.add(
+                                    TextEdit::singleline(&mut self.new_preset_name)
+                                        .hint_text("Preset name...")
+                                        .desired_width(140.0),
+                                );
+                                if ui.small_button("💾 Save").clicked() {
+                                    let name = if self.new_preset_name.trim().is_empty() {
+                                        format!("★ {}", truncate_chars(&self.search_query, 18))
+                                    } else {
+                                        format!("★ {}", self.new_preset_name.trim())
+                                    };
+                                    self.filter_presets.push(FilterPreset {
+                                        name: name.clone(),
+                                        query: self.search_query.clone(),
+                                        exclude: self.exclude_query.clone(),
+                                        use_regex: self.use_regex,
+                                        builtin: false,
+                                    });
+                                    self.new_preset_name.clear();
+                                    self.notification = Some((format!("💾 Saved preset `{}`", name), 3.0));
+                                }
+                            });
+                        }
+
+                        ui.add_space(10.0);
+                        ui.separator();
+
                         ui.label(RichText::new("📁 LOG SOURCES").font(FontId::proportional(12.5)).color(p.accent_purple).strong());
                         ui.collapsing("📜 Systemd Journal (journalctl)", |ui| {
                             let sources = [
@@ -1053,6 +1258,13 @@ impl eframe::App for NekoLogApp {
                                 configure_egui_style(ctx, self.theme_mode, self.text_scale);
                             }
                             ui.add_space(10.0);
+                            ui.label(RichText::new("Log Row Density").color(p.accent_yellow).strong());
+                            ui.horizontal(|ui| {
+                                for density in [RowDensity::Compact, RowDensity::Normal, RowDensity::Relaxed] {
+                                    ui.selectable_value(&mut self.row_density, density, density.label());
+                                }
+                            });
+                            ui.add_space(10.0);
                             ui.checkbox(&mut self.particles.enabled, "🌸 Enable Sakura Blossom & Sparkle Particles");
                         }
                         SettingsTab::Engine => {
@@ -1194,13 +1406,36 @@ impl NekoLogApp {
                         self.recompute_filters();
                     }
 
+                    let err_positions = self.error_positions_in_view();
+                    if ui.button(RichText::new("⬆ Prev Err").font(FontId::proportional(11.0 * s)).color(p.accent_red))
+                        .on_hover_text("Jump to previous error (Shift+F8)")
+                        .clicked()
+                    {
+                        self.jump_error(false);
+                    }
+                    if ui.button(RichText::new("⬇ Next Err").font(FontId::proportional(11.0 * s)).color(p.accent_red))
+                        .on_hover_text("Jump to next error (F8)")
+                        .clicked()
+                    {
+                        self.jump_error(true);
+                    }
+                    if !err_positions.is_empty() {
+                        let cur_pos = self
+                            .selected_entry_idx
+                            .and_then(|sel| err_positions.iter().position(|&i| i == sel))
+                            .map(|idx| format!("{}/{}", idx + 1, err_positions.len()))
+                            .unwrap_or_else(|| format!("{}", err_positions.len()));
+                        ui.label(
+                            RichText::new(format!("Err {}", cur_pos))
+                                .font(FontId::monospace(10.5 * s))
+                                .color(p.accent_red),
+                        );
+                    }
                     if ui.button(RichText::new("⚡ Latest Error").font(FontId::proportional(11.5 * s)).color(p.accent_red).strong())
                         .on_hover_text("Jump to and inspect the newest error/critical/fatal log entry")
                         .clicked()
                     {
-                        if let Some(&err_idx) = self.filtered_indices.iter().rev().find(|&&i| {
-                            self.entries.get(i).map(|e| matches!(e.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal)).unwrap_or(false)
-                        }) {
+                        if let Some(&err_idx) = err_positions.last() {
                             self.selected_entry_idx = Some(err_idx);
                             self.notification = Some(("⚡ Jumped to latest error entry!".into(), 3.0));
                         } else {
@@ -1213,7 +1448,7 @@ impl NekoLogApp {
         ui.add_space(6.0);
 
         // C) Exact-aligned column header ribbon + virtualized log cards
-        let row_height = 30.0 * s;
+        let row_height = self.row_density.row_height(s);
         let col_s = s.max(1.0);
         let num_rows = self.filtered_indices.len();
         let mut clicked_entry_idx: Option<usize> = None;
@@ -1266,10 +1501,13 @@ impl NekoLogApp {
                         let card_rect = rect.shrink2(vec2(1.0, 2.0));
                         let row_painter = ui.painter_at(rect);
 
+                        let is_search_active = !self.search_query.is_empty();
                         let base_bg = if is_selected {
                             Color32::from_rgba_unmultiplied(p.accent_pink.r(), p.accent_pink.g(), p.accent_pink.b(), 52)
                         } else if row_resp.hovered() {
                             p.bg_card_hover
+                        } else if is_search_active {
+                            Color32::from_rgba_unmultiplied(p.accent_cyan.r(), p.accent_cyan.g(), p.accent_cyan.b(), 30)
                         } else if matches!(entry.level, LogLevel::Error | LogLevel::Critical | LogLevel::Fatal) {
                             Color32::from_rgba_unmultiplied(255, 55, 85, 34)
                         } else if entry.level == LogLevel::Warn {
@@ -1478,6 +1716,23 @@ impl NekoLogApp {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if ui.button("📝 Export Report (.md)").clicked() {
                             self.export_analysis_markdown();
+                        }
+                        if !self.bookmarked_indices.is_empty() && ui.button("📋 Copy Markdown").clicked() {
+                            let mut sorted: Vec<usize> = self.bookmarked_indices.iter().copied().collect();
+                            sorted.sort_unstable();
+                            let mut md = String::from("## ⭐ NekoLog Pinned Bookmarks\n\n");
+                            for idx in sorted {
+                                if let Some(entry) = self.entries.get(idx) {
+                                    md.push_str(&format!("- **Line #{}** [{}] `{}` — `{}`\n", entry.line_number, entry.level.label(), entry.service, entry.raw));
+                                    if let Some(note) = self.bookmark_notes.get(&idx) {
+                                        if !note.trim().is_empty() {
+                                            md.push_str(&format!("  - *Note:* {}\n", note.trim()));
+                                        }
+                                    }
+                                }
+                            }
+                            ui.ctx().copy_text(md);
+                            self.notification = Some(("📋 Copied pinned bookmarks as Markdown!".into(), 3.0));
                         }
                         if !self.bookmarked_indices.is_empty() && ui.button("🧹 Clear All Pins").clicked() {
                             self.bookmarked_indices.clear();

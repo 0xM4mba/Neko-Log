@@ -57,7 +57,7 @@ jobs:
 
           TAG_NAME="${{ github.ref_name }}"
           if [ -z "$TAG_NAME" ]; then
-            TAG_NAME="v3.0.0"
+            TAG_NAME="v3.1.0"
           fi
 
           echo "Packaging neko-log-${TAG_NAME}.AppImage..."
@@ -72,21 +72,16 @@ jobs:
           files: |
             neko-log-${{ github.ref_name }}.AppImage
             neko-log-v1.AppImage
-          name: NekoLog ${{ github.ref_name }} — Full Anime Linux Log Analyst
+          name: NekoLog ${{ github.ref_name }} — Security Audit, Presets & Error Navigation
           body: |
-            🌸 **NekoLog ${{ github.ref_name }} — Full Anime Linux Log Analyst**
+            🌸 **NekoLog ${{ github.ref_name }} — Full Anime Linux Log Analyst Upgrade**
             
-            ### 🔄 Major Change:
-            - **Removed Task Manager / Neko Manager** (`src/task_manager.rs`, `src/system_panels.rs`, and the `libc` dependency) to focus 100% on being a fast, lightweight, pure-Rust **Log Analyst**.
-            
-            ### ✨ New Log Analyst Suite:
-            - **📊 Analytics Dashboard**: Severity distribution bars, log volume & error timeline histogram, anomaly summary banner, top noisy units/services (click to filter), and **deduplicated recurring error signatures** with occurrence counts & jump links.
-            - **🔍 Pattern & IoC Extractor**: Automatically extracts and counts **IPv4 addresses**, **HTTP status codes**, **URLs**, **file paths**, **auth/user mentions**, and **PIDs**. Click any item to filter Live Stream immediately or copy to clipboard.
-            - **⭐ Bookmarks & Analyst Notes**: Dedicated tab to review pinned log lines, add per-entry investigation notes, jump back to Live Stream, and export findings.
-            - **🚫 Negative / Exclude Filter (`NOT:`)**: Comma-separated exclusion filter right in the Live Stream search HUD bar.
-            - **🔮 ±3 Context Lines in Inspector Drawer**: Toggle surrounding log lines directly around the selected entry.
-            - **📊 CSV & 📝 Markdown Report Exports**: Export filtered logs as `JSON`, `TXT`, or `CSV`, or generate a structured `nekolog_analysis_report.md` summary.
-            - **Configurable Log Buffer**: Tune the in-memory ring cap (`5k–100k` lines) inside Settings.
+            ### ✨ New Features:
+            - **⚡ Investigation Filter Presets**: One-click built-in profiles (`Crashes & Panics`, `Auth & SSH Security`, `Network & HTTP Errors`, `Disk & Hardware`, `Service Restarts`) plus **Save / Delete Custom Presets** right in the sidebar!
+            - **🧪 Security & Stability Quick-Audit + Log Health Score (`0–100`)**: Automatically flags crashes/panics/OOM, disk/I/O errors, failed auth / brute-force attempts, network timeouts/refused connections, and privilege/sudo events with one-click **Filter** & **Jump** buttons.
+            - **🔎 Prev / Next Error Navigation + Hotkeys**: Navigate errors forward/backward with **`⬇ Next Err` (`F8`)**, **`⬆ Prev Err` (`Shift+F8`)**, live `Err X/Y` position badge, and **`Ctrl+K`** to clear all filters instantly.
+            - **🎨 Row Density Toggle & Search Glow**: Switch between **Compact**, **Normal**, and **Relaxed** log row densities in Settings (`Appearance`). Active search matches glow subtly in Live Stream.
+            - **📋 Quick Copy Upgrades**: Added **Copy Summary** in Analytics and **Copy Markdown** in Bookmarks.
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.
