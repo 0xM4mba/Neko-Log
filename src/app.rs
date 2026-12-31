@@ -8,6 +8,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::time::Instant;
 
+use crate::config::{AppConfig, SavedPreset};
 use crate::file_dialog::AnimeFileDialog;
 use crate::log_analyst::{
     analyze_entries, generate_markdown_report, render_analytics_view, render_patterns_view,
@@ -134,6 +135,8 @@ pub struct NekoLogApp {
     search_query: String,
     exclude_query: String,
     use_regex: bool,
+    case_sensitive: bool,
+    regex_error: Option<String>,
     level_filters: HashSet<LogLevel>,
     selected_service_filter: Option<String>,
     auto_scroll_to_bottom: bool,
@@ -166,9 +169,26 @@ pub struct NekoLogApp {
 
 impl NekoLogApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let theme_mode = ThemeMode::SakuraCyberpunk;
-        let text_scale = 1.0_f32;
+        let cfg = AppConfig::load();
+        let theme_mode = AppConfig::str_to_theme(&cfg.theme);
+        let text_scale = cfg.text_scale.clamp(0.75, 1.60);
+        let row_density = match cfg.row_density.as_str() {
+            "Compact" => RowDensity::Compact,
+            "Relaxed" => RowDensity::Relaxed,
+            _ => RowDensity::Normal,
+        };
         configure_egui_style(&cc.egui_ctx, theme_mode, text_scale);
+
+        let mut filter_presets = default_filter_presets();
+        for sp in cfg.custom_presets {
+            filter_presets.push(FilterPreset {
+                name: sp.name,
+                query: sp.query,
+                exclude: sp.exclude,
+                use_regex: sp.use_regex,
+                builtin: false,
+            });
+        }
 
         let mut level_filters = HashSet::new();
         for lvl in [
@@ -197,8 +217,12 @@ impl NekoLogApp {
 
             theme_mode,
             text_scale,
-            row_density: RowDensity::Normal,
-            particles: ParticleSystem::new(),
+            row_density,
+            particles: {
+                let mut ps = ParticleSystem::new();
+                ps.enabled = cfg.particles_enabled;
+                ps
+            },
             mascot: AnimeMascot::new(),
 
             entries: Vec::new(),
@@ -207,15 +231,17 @@ impl NekoLogApp {
             bookmarked_indices: HashSet::new(),
             bookmark_notes: HashMap::new(),
             show_bookmarked_only: false,
-            show_context_lines: true,
+            show_context_lines: cfg.show_context_lines,
             search_query: String::new(),
             exclude_query: String::new(),
             use_regex: false,
+            case_sensitive: false,
+            regex_error: None,
             level_filters,
             selected_service_filter: None,
             auto_scroll_to_bottom: true,
-            max_buffer_lines: 25_000,
-            filter_presets: default_filter_presets(),
+            max_buffer_lines: cfg.max_buffer_lines.clamp(5_000, 100_000),
+            filter_presets,
             new_preset_name: String::new(),
 
             analysis_cache: LogAnalysisReport::default(),
@@ -235,13 +261,37 @@ impl NekoLogApp {
             last_frame_time: Instant::now(),
             total_time: 0.0,
             notification: Some((
-                "🌸 Welcome to NekoLog v3.1 — Full Anime Linux Log Analyst! ✨".into(),
+                "🌸 Welcome to NekoLog v3.2 — Full Anime Linux Log Analyst! ✨".into(),
                 5.0,
             )),
             lines_per_second: 0.0,
             lines_received_in_second: 0,
             second_timer: 0.0,
         }
+    }
+
+    fn save_config(&self) {
+        let custom_presets = self
+            .filter_presets
+            .iter()
+            .filter(|p| !p.builtin)
+            .map(|p| SavedPreset {
+                name: p.name.clone(),
+                query: p.query.clone(),
+                exclude: p.exclude.clone(),
+                use_regex: p.use_regex,
+            })
+            .collect();
+        let cfg = AppConfig {
+            theme: AppConfig::theme_to_str(self.theme_mode).to_string(),
+            text_scale: self.text_scale,
+            row_density: self.row_density.label().to_string(),
+            particles_enabled: self.particles.enabled,
+            show_context_lines: self.show_context_lines,
+            max_buffer_lines: self.max_buffer_lines,
+            custom_presets,
+        };
+        cfg.save();
     }
 
     fn reset_entries(&mut self) {
@@ -319,13 +369,29 @@ impl NekoLogApp {
     }
 
     fn recompute_filters(&mut self) {
+        self.regex_error = None;
         let regex_opt = if self.use_regex && !self.search_query.is_empty() {
-            Regex::new(&format!("(?i){}", self.search_query)).ok()
+            let pattern = if self.case_sensitive {
+                self.search_query.clone()
+            } else {
+                format!("(?i){}", self.search_query)
+            };
+            match Regex::new(&pattern) {
+                Ok(re) => Some(re),
+                Err(e) => {
+                    self.regex_error = Some(e.to_string());
+                    None
+                }
+            }
         } else {
             None
         };
 
-        let query_lower = self.search_query.to_lowercase();
+        let query_cmp = if self.case_sensitive {
+            self.search_query.clone()
+        } else {
+            self.search_query.to_lowercase()
+        };
         let exclude_terms: Vec<String> = self
             .exclude_query
             .split(',')
@@ -358,15 +424,19 @@ impl NekoLogApp {
             }
 
             // Include search query
-            if !self.search_query.is_empty() {
+            if !self.search_query.is_empty() && self.regex_error.is_none() {
                 if let Some(ref re) = regex_opt {
                     if !re.is_match(&entry.message) && !re.is_match(&entry.service) && !re.is_match(&entry.raw) {
                         continue;
                     }
+                } else if self.case_sensitive {
+                    if !entry.message.contains(&query_cmp) && !entry.service.contains(&query_cmp) && !entry.raw.contains(&query_cmp) {
+                        continue;
+                    }
                 } else {
-                    let msg_match = entry.message.to_lowercase().contains(&query_lower);
-                    let svc_match = entry.service.to_lowercase().contains(&query_lower);
-                    let raw_match = entry.raw.to_lowercase().contains(&query_lower);
+                    let msg_match = entry.message.to_lowercase().contains(&query_cmp);
+                    let svc_match = entry.service.to_lowercase().contains(&query_cmp);
+                    let raw_match = entry.raw.to_lowercase().contains(&query_cmp);
                     if !msg_match && !svc_match && !raw_match {
                         continue;
                     }
@@ -954,6 +1024,7 @@ impl eframe::App for NekoLogApp {
                         }
                         if let Some(idx) = delete_preset_idx {
                             self.filter_presets.remove(idx);
+                            self.save_config();
                         }
                         if !self.search_query.trim().is_empty() {
                             ui.horizontal(|ui| {
@@ -976,6 +1047,7 @@ impl eframe::App for NekoLogApp {
                                         builtin: false,
                                     });
                                     self.new_preset_name.clear();
+                                    self.save_config();
                                     self.notification = Some((format!("💾 Saved preset `{}`", name), 3.0));
                                 }
                             });
@@ -1245,6 +1317,7 @@ impl eframe::App for NekoLogApp {
                                 for theme in ThemeMode::ALL {
                                     if ui.selectable_value(&mut self.theme_mode, theme, theme.name()).clicked() {
                                         configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                                        self.save_config();
                                     }
                                 }
                             });
@@ -1252,28 +1325,40 @@ impl eframe::App for NekoLogApp {
                             ui.label(RichText::new("UI Text Scale").color(p.accent_cyan).strong());
                             if ui.add(egui::Slider::new(&mut self.text_scale, 0.75..=1.60).suffix("x")).changed() {
                                 configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                                self.save_config();
                             }
                             if ui.button("Reset Text Scale to 100%").clicked() {
                                 self.text_scale = 1.0;
                                 configure_egui_style(ctx, self.theme_mode, self.text_scale);
+                                self.save_config();
                             }
                             ui.add_space(10.0);
                             ui.label(RichText::new("Log Row Density").color(p.accent_yellow).strong());
                             ui.horizontal(|ui| {
                                 for density in [RowDensity::Compact, RowDensity::Normal, RowDensity::Relaxed] {
-                                    ui.selectable_value(&mut self.row_density, density, density.label());
+                                    if ui.selectable_value(&mut self.row_density, density, density.label()).clicked() {
+                                        self.save_config();
+                                    }
                                 }
                             });
                             ui.add_space(10.0);
-                            ui.checkbox(&mut self.particles.enabled, "🌸 Enable Sakura Blossom & Sparkle Particles");
+                            if ui.checkbox(&mut self.particles.enabled, "🌸 Enable Sakura Blossom & Sparkle Particles").changed() {
+                                self.save_config();
+                            }
                         }
                         SettingsTab::Engine => {
                             ui.checkbox(&mut self.show_sidebar, "Show Left Sidebar (Mascot, Filters & Sources)");
                             ui.checkbox(&mut self.auto_scroll_to_bottom, "Auto-scroll to newest log line (Follow Tail)");
-                            ui.checkbox(&mut self.show_context_lines, "Show ±3 surrounding context lines in Inspector Drawer");
+                            if ui.checkbox(&mut self.show_context_lines, "Show ±3 surrounding context lines in Inspector Drawer").changed() {
+                                self.save_config();
+                            }
                             ui.add_space(8.0);
                             ui.label(RichText::new("Max In-Memory Log Buffer").color(p.accent_cyan).strong());
-                            ui.add(egui::Slider::new(&mut self.max_buffer_lines, 5_000..=100_000).suffix(" lines"));
+                            if ui.add(egui::Slider::new(&mut self.max_buffer_lines, 5_000..=100_000).suffix(" lines")).changed() {
+                                self.save_config();
+                            }
+                            ui.add_space(8.0);
+                            ui.colored_label(p.text_muted, "Settings & custom presets persist automatically in ~/.config/nekolog/config.json");
                             ui.add_space(8.0);
                             if ui.button("📌 Install / Update Desktop Menu Entry").clicked() {
                                 match crate::updater::install_to_desktop_menu() {
@@ -1374,6 +1459,13 @@ impl NekoLogApp {
                     if ui.checkbox(&mut self.use_regex, ".* Regex").changed() {
                         self.recompute_filters();
                     }
+                    if ui.checkbox(&mut self.case_sensitive, "Aa").on_hover_text("Case-sensitive search").changed() {
+                        self.recompute_filters();
+                    }
+                    if let Some(ref err) = self.regex_error {
+                        ui.label(RichText::new("⚠ Invalid regex").font(FontId::proportional(11.0 * s)).color(p.accent_red).strong())
+                            .on_hover_text(err);
+                    }
 
                     ui.label(RichText::new("🚫 NOT:").font(FontId::proportional(11.5 * s)).color(p.accent_purple).strong());
                     let excl_resp = ui.add(
@@ -1441,6 +1533,18 @@ impl NekoLogApp {
                         } else {
                             self.notification = Some(("🌸 No errors in the current filtered view!".into(), 3.0));
                         }
+                    }
+                    if !err_positions.is_empty() && ui.button(RichText::new("📋 Copy Errors").font(FontId::proportional(11.0 * s)).color(p.accent_yellow))
+                        .on_hover_text("Copy all error/critical/fatal lines from the current view")
+                        .clicked()
+                    {
+                        let text: String = err_positions
+                            .iter()
+                            .filter_map(|&i| self.entries.get(i).map(|e| e.raw.as_str()))
+                            .collect::<Vec<_>>()
+                            .join("\n");
+                        ui.ctx().copy_text(text);
+                        self.notification = Some((format!("📋 Copied {} error lines!", err_positions.len()), 3.0));
                     }
                 });
             });

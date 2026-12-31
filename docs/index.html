@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🌸 NekoLog // ログニャン — Futuristic Anime Linux Log Analyst</title>
+  <meta name="description" content="Blazing-fast, pure-Rust Linux Log Analyst with live journalctl streaming, security quick-audit, IoC extraction, recurring error signatures, and cyber-anime HUD." />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body data-theme="sakura">
+  <canvas id="sakura-canvas" aria-hidden="true"></canvas>
+
+  <header class="navbar">
+    <div class="container nav-inner">
+      <a class="brand" href="#top">
+        <span>🌸 NEKO-LOG</span>
+        <span class="brand-jp">// ログニャン</span>
+      </a>
+      <nav class="nav-links">
+        <a href="#sandbox">Try Sandbox</a>
+        <a href="#features">Features</a>
+        <a href="#shortcuts">Shortcuts</a>
+        <a href="https://github.com/0xM4mba/Neko-Log" target="_blank" rel="noopener">GitHub</a>
+        <select id="theme-switcher" class="theme-select" aria-label="Theme">
+          <option value="sakura">🌸 Sakura Cyberpunk</option>
+          <option value="tokyo">⚡ Tokyo Neon</option>
+          <option value="matcha">🍵 Matcha Maid</option>
+          <option value="midnight">🐾 Midnight Neko</option>
+        </select>
+      </nav>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero container">
+      <div class="badge-pill" id="release-badge">✨ v3.2.0 • Pure-Rust Linux Log Analyst</div>
+      <h1><span class="gradient-text">Analyze Linux Logs</span><br />at Warp Speed, Nya~</h1>
+      <p>
+        Real-time <strong>journalctl</strong> &amp; file tailing, automated <strong>Security Quick-Audit</strong>,
+        <strong>Log Health Score</strong>, recurring error signature grouping, Pattern/IoC extraction,
+        bookmarks with notes, and a built-in auto-updater — wrapped in a cyber-anime HUD.
+      </p>
+
+      <div class="hero-actions">
+        <a class="btn btn-primary" id="download-btn" href="https://github.com/0xM4mba/Neko-Log/releases/latest" target="_blank" rel="noopener">
+          ⬇️ Download AppImage
+        </a>
+        <a class="btn btn-secondary" href="#sandbox">🧪 Try Live Browser Analyzer</a>
+        <a class="btn btn-secondary" href="https://github.com/0xM4mba/Neko-Log/releases" target="_blank" rel="noopener">
+          📜 All Releases
+        </a>
+      </div>
+
+      <div class="install-box">
+        <code id="install-cmd">chmod +x neko-log-v3.2.0.AppImage && ./neko-log-v3.2.0.AppImage</code>
+        <button class="copy-btn" id="copy-install-btn" type="button">Copy</button>
+      </div>
+      <div class="release-meta" id="release-meta">
+        Works on Ubuntu, Debian, Fedora, Arch, openSUSE, Mint, and more • Zero external GUI bloat
+      </div>
+    </section>
+
+    <section class="section container" id="sandbox">
+      <div class="section-header">
+        <h2>🧪 Interactive Browser Log Analyzer</h2>
+        <p>Paste logs or drag &amp; drop any <code>.log</code> / <code>.txt</code> file below. Runs 100% locally in your browser — nothing is uploaded anywhere.</p>
+      </div>
+
+      <div class="sandbox-card">
+        <div class="sandbox-toolbar">
+          <input id="sb-search" class="sandbox-input" type="text" placeholder="🔍 Include search or regex..." />
+          <input id="sb-exclude" class="sandbox-input" type="text" placeholder="🚫 NOT (comma-separated)..." />
+          <label class="toggle-label"><input id="sb-regex" type="checkbox" /> .* Regex</label>
+          <label class="toggle-label"><input id="sb-case" type="checkbox" /> Aa</label>
+          <button class="copy-btn" id="sb-demo-btn" type="button">✨ Load Demo Logs</button>
+          <button class="copy-btn" id="sb-clear-btn" type="button">🧹 Clear</button>
+        </div>
+
+        <textarea id="sb-input" class="dropzone" placeholder="Paste journalctl, syslog, nginx, or app logs here — or drop a .log file..."></textarea>
+
+        <div class="kpi-grid">
+          <div class="kpi-card">
+            <div class="kpi-label">Health Score</div>
+            <div class="kpi-value" id="kpi-health" style="color: var(--accent-green)">100/100</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Total Lines</div>
+            <div class="kpi-value" id="kpi-total">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Showing</div>
+            <div class="kpi-value" id="kpi-showing" style="color: var(--accent-cyan)">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Errors / Crit</div>
+            <div class="kpi-value" id="kpi-errors" style="color: var(--accent-red)">0</div>
+          </div>
+          <div class="kpi-card">
+            <div class="kpi-label">Warnings</div>
+            <div class="kpi-value" id="kpi-warns" style="color: var(--accent-yellow)">0</div>
+          </div>
+        </div>
+
+        <div class="ioc-row" id="ioc-row"></div>
+        <div class="log-list" id="sb-log-list"></div>
+      </div>
+    </section>
+
+    <section class="section container" id="features">
+      <div class="section-header">
+        <h2>✨ Built for Serious Log Analysts</h2>
+        <p>Lightweight pure-Rust performance (~5.6 MB AppImage) with zero bloat.</p>
+      </div>
+      <div class="grid-3">
+        <article class="feature-card">
+          <h3>📜 Real-Time Stream Engine</h3>
+          <p>Live tailing for <code>journalctl</code> (all, errors, current boot, kernel), <code>/var/log/*</code>, and custom files with configurable buffer caps (5k–100k lines).</p>
+        </article>
+        <article class="feature-card">
+          <h3>📊 Analytics &amp; Signatures</h3>
+          <p>Severity distribution, volume/error timeline histogram, clickable top units, and deduplicated recurring error signatures grouping dynamic IPs, hex, and PIDs.</p>
+        </article>
+        <article class="feature-card">
+          <h3>🧪 Security Quick-Audit</h3>
+          <p>Automatic Log Health Score (0–100) plus instant detection for panics/OOM, failed auth/brute-force, sudo/root events, network timeouts, and disk I/O errors.</p>
+        </article>
+        <article class="feature-card">
+          <h3>🔍 Patterns &amp; IoC Extractor</h3>
+          <p>Automatically extracts IPv4 addresses, HTTP status codes, URLs, file paths, auth usernames, and PIDs. Click any chip to filter Live Stream immediately.</p>
+        </article>
+        <article class="feature-card">
+          <h3>⚡ Presets &amp; Persistence</h3>
+          <p>5 built-in investigation profiles plus custom saved presets, theme, text scale, row density, and settings saved automatically to <code>~/.config/nekolog/config.json</code>.</p>
+        </article>
+        <article class="feature-card">
+          <h3>🔄 Verified Auto-Updater</h3>
+          <p>Checks GitHub Releases on launch, verifies ELF headers before replacing, and atomically refreshes your Desktop App Menu install (<code>~/.local/bin/nekolog</code>).</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="section container" id="shortcuts">
+      <div class="section-header">
+        <h2>⌨️ Keyboard Shortcuts</h2>
+      </div>
+      <table class="shortcuts-table">
+        <thead>
+          <tr><th>Shortcut</th><th>Action</th></tr>
+        </thead>
+        <tbody>
+          <tr><td><kbd>F8</kbd></td><td>Jump to next error / critical / fatal log line</td></tr>
+          <tr><td><kbd>Shift</kbd> + <kbd>F8</kbd></td><td>Jump to previous error / critical / fatal log line</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>K</kbd></td><td>Clear all active filters and reset severity checkboxes</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>+</kbd> / <kbd>-</kbd></td><td>Increase or decrease UI text size (75%–160%)</td></tr>
+          <tr><td><kbd>Ctrl</kbd> + <kbd>0</kbd></td><td>Reset UI text size to 100%</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container">
+      Made with 🌸 &amp; Rust • <a href="https://github.com/0xM4mba/Neko-Log" target="_blank" rel="noopener">0xM4mba/Neko-Log</a> • MIT / Open Source
+    </div>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

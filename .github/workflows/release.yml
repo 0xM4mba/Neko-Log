@@ -57,7 +57,7 @@ jobs:
 
           TAG_NAME="${{ github.ref_name }}"
           if [ -z "$TAG_NAME" ]; then
-            TAG_NAME="v3.1.0"
+            TAG_NAME="v3.2.0"
           fi
 
           echo "Packaging neko-log-${TAG_NAME}.AppImage..."
@@ -72,16 +72,21 @@ jobs:
           files: |
             neko-log-${{ github.ref_name }}.AppImage
             neko-log-v1.AppImage
-          name: NekoLog ${{ github.ref_name }} — Security Audit, Presets & Error Navigation
+          name: NekoLog ${{ github.ref_name }} — Persistent Config, Updater Patch & Interactive Website
           body: |
-            🌸 **NekoLog ${{ github.ref_name }} — Full Anime Linux Log Analyst Upgrade**
+            🌸 **NekoLog ${{ github.ref_name }} — Log Analyst & Auto-Updater Upgrade**
+            
+            ### 🛠️ Patch Fixes (Auto-Updater for Installed Apps):
+            - **Fixed Update Version Label**: The "Update Complete" modal now displays the exact version instead of `vnew`.
+            - **Verified Downloads (`curl -fsSL` + ELF Header Check)**: Rejects HTTP errors, tiny/corrupted files, and non-ELF payloads before touching your existing AppImage or installed binary.
+            - **Atomic Installed Binary Refresh**: Safely replaces `~/.local/bin/nekolog` via temp-file rename and refreshes the Desktop Application Menu entry so already-installed copies update cleanly without `Text file busy` errors.
             
             ### ✨ New Features:
-            - **⚡ Investigation Filter Presets**: One-click built-in profiles (`Crashes & Panics`, `Auth & SSH Security`, `Network & HTTP Errors`, `Disk & Hardware`, `Service Restarts`) plus **Save / Delete Custom Presets** right in the sidebar!
-            - **🧪 Security & Stability Quick-Audit + Log Health Score (`0–100`)**: Automatically flags crashes/panics/OOM, disk/I/O errors, failed auth / brute-force attempts, network timeouts/refused connections, and privilege/sudo events with one-click **Filter** & **Jump** buttons.
-            - **🔎 Prev / Next Error Navigation + Hotkeys**: Navigate errors forward/backward with **`⬇ Next Err` (`F8`)**, **`⬆ Prev Err` (`Shift+F8`)**, live `Err X/Y` position badge, and **`Ctrl+K`** to clear all filters instantly.
-            - **🎨 Row Density Toggle & Search Glow**: Switch between **Compact**, **Normal**, and **Relaxed** log row densities in Settings (`Appearance`). Active search matches glow subtly in Live Stream.
-            - **📋 Quick Copy Upgrades**: Added **Copy Summary** in Analytics and **Copy Markdown** in Bookmarks.
+            - **💾 Persistent Config & Custom Presets (`~/.config/nekolog/config.json`)**: Theme, text scale, row density, particles, context-lines toggle, buffer size, and custom saved filter presets now survive app restarts!
+            - **Aa Case-Sensitive Search & Regex Validation**: Toggle case-sensitive matching (`Aa`) and see instant `⚠ Invalid regex` diagnostics right in the HUD bar.
+            - **📋 Copy Errors Only**: One-click button in Live Stream to copy all error/critical/fatal lines from your current filtered view.
+            - **`nekolog --version` CLI flag**: Prints `NekoLog v3.2.0`.
+            - **🌐 Upgraded Interactive Website (`docs/`)**: Cyberpunk landing page with live Sakura canvas, dynamic GitHub Release downloader, 4-theme live switcher, and a **100% client-side Browser Log Analyzer Sandbox** (paste or drop any `.log` file!).
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.

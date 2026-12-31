@@ -1,4 +1,5 @@
 mod app;
+mod config;
 mod file_dialog;
 mod log_analyst;
 mod log_entry;
@@ -13,6 +14,11 @@ use egui::Vec2;
 use egui::IconData;
 
 fn main() -> eframe::Result<()> {
+    if std::env::args().any(|a| a == "--version" || a == "-V") {
+        println!("NekoLog v{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
     // Generate a cute 32x32 RGBA anime cat paw icon
     let icon = generate_anime_app_icon();
 

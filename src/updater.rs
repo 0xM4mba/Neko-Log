@@ -34,6 +34,7 @@ pub struct UpdateManager {
     #[allow(dead_code)]
     pub auto_check: bool,
     pub show_update_dialog: bool,
+    pending_version: Option<String>,
     check_rx: Option<Receiver<Result<Option<UpdateInfo>, String>>>,
     download_rx: Option<Receiver<Result<PathBuf, String>>>,
     progress_rx: Option<Receiver<f32>>,
@@ -47,6 +48,7 @@ impl UpdateManager {
             status: UpdateStatus::Idle,
             auto_check: true,
             show_update_dialog: false,
+            pending_version: None,
             check_rx: None,
             download_rx: None,
             progress_rx: None,
@@ -82,6 +84,7 @@ impl UpdateManager {
             }
         };
 
+        self.pending_version = Some(info.version.clone());
         self.status = UpdateStatus::Downloading {
             progress: 0.1,
             message: "Connecting to GitHub Releases...".into(),
@@ -135,15 +138,15 @@ impl UpdateManager {
                 self.progress_rx = None;
                 match res {
                     Ok(path) => {
-                        let version = if let UpdateStatus::UpdateAvailable(ref info) = self.status {
-                            info.version.clone()
-                        } else {
-                            "new".to_string()
-                        };
+                        let version = self
+                            .pending_version
+                            .take()
+                            .unwrap_or_else(|| "latest".to_string());
                         self.status = UpdateStatus::ReadyToRestart { path, version };
                         self.show_update_dialog = true;
                     }
                     Err(e) => {
+                        self.pending_version = None;
                         self.status = UpdateStatus::Error(e);
                     }
                 }
@@ -240,6 +243,43 @@ pub fn is_newer_version(remote: &str, current: &str) -> bool {
     r > c
 }
 
+pub fn verify_elf_binary(path: &Path) -> Result<(), String> {
+    use std::io::Read;
+    let meta = fs::metadata(path).map_err(|e| format!("Cannot inspect downloaded update: {}", e))?;
+    if meta.len() < 100_000 {
+        return Err(format!(
+            "Downloaded file is unexpectedly small ({} bytes). Aborting update.",
+            meta.len()
+        ));
+    }
+    let mut f = fs::File::open(path).map_err(|e| format!("Cannot open downloaded update: {}", e))?;
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic)
+        .map_err(|e| format!("Cannot read downloaded update header: {}", e))?;
+    if magic != [0x7f, b'E', b'L', b'F'] {
+        return Err("Downloaded file is not a valid Linux ELF/AppImage executable.".to_string());
+    }
+    Ok(())
+}
+
+fn atomic_copy_executable(src: &Path, dst: &Path) -> Result<(), String> {
+    let tmp = dst.with_extension("install.tmp");
+    fs::copy(src, &tmp).map_err(|e| format!("Failed to stage executable: {}", e))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(meta) = fs::metadata(&tmp) {
+            let mut perms = meta.permissions();
+            perms.set_mode(0o755);
+            let _ = fs::set_permissions(&tmp, perms);
+        }
+    }
+    fs::rename(&tmp, dst).map_err(|e| {
+        let _ = fs::remove_file(&tmp);
+        format!("Failed to replace executable at {}: {}", dst.display(), e)
+    })
+}
+
 fn download_and_install(download_url: &str, progress_tx: Sender<f32>) -> Result<PathBuf, String> {
     // 1. Identify target file path
     // If running as an AppImage, std::env::var("APPIMAGE") contains the path to the current .AppImage!
@@ -253,10 +293,10 @@ fn download_and_install(download_url: &str, progress_tx: Sender<f32>) -> Result<
 
     let _ = progress_tx.send(0.25);
 
-    // 2. Download via curl
+    // 2. Download via curl (--fail ensures HTTP 4xx/5xx pages are rejected)
     let status = Command::new("curl")
         .args(&[
-            "-L",
+            "-fsSL",
             "-o",
             temp_target.to_string_lossy().as_ref(),
             download_url,
@@ -266,12 +306,20 @@ fn download_and_install(download_url: &str, progress_tx: Sender<f32>) -> Result<
 
     if !status.success() {
         let _ = fs::remove_file(&temp_target);
-        return Err("Download failed. Check your internet connection.".to_string());
+        return Err("Download failed. Check your internet connection or release asset URL.".to_string());
+    }
+
+    let _ = progress_tx.send(0.75);
+
+    // 3. Validate ELF magic header & size before touching existing executable
+    if let Err(e) = verify_elf_binary(&temp_target) {
+        let _ = fs::remove_file(&temp_target);
+        return Err(e);
     }
 
     let _ = progress_tx.send(0.85);
 
-    // 3. Make downloaded file executable
+    // 4. Make downloaded file executable
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -282,12 +330,21 @@ fn download_and_install(download_url: &str, progress_tx: Sender<f32>) -> Result<
         }
     }
 
-    // 4. Atomically replace the existing AppImage/binary
-    fs::rename(&temp_target, &target_path)
-        .map_err(|e| format!("Failed to apply update (permission error?): {}", e))?;
+    // 5. Atomically replace the existing AppImage/binary
+    fs::rename(&temp_target, &target_path).map_err(|e| {
+        let _ = fs::remove_file(&temp_target);
+        format!("Failed to apply update (permission error?): {}", e)
+    })?;
 
-    // 5. If user has NekoLog in their desktop application menu, refresh desktop integration!
+    // 6. If user has NekoLog installed in ~/.local/bin/nekolog via App Menu,
+    //    refresh the installed copy atomically as well!
     if is_installed_in_menu() {
+        if let Ok(home) = std::env::var("HOME") {
+            let menu_bin = PathBuf::from(home).join(".local/bin/nekolog");
+            if menu_bin != target_path {
+                let _ = atomic_copy_executable(&target_path, &menu_bin);
+            }
+        }
         let _ = install_to_desktop_menu();
     }
 
@@ -332,16 +389,8 @@ pub fn install_to_desktop_menu() -> Result<String, String> {
 
     let target_bin = bin_dir.join("nekolog");
     if current_exe != target_bin {
-        fs::copy(&current_exe, &target_bin).map_err(|e| format!("Failed to copy executable to ~/.local/bin/nekolog: {}", e))?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            if let Ok(meta) = fs::metadata(&target_bin) {
-                let mut perms = meta.permissions();
-                perms.set_mode(0o755);
-                let _ = fs::set_permissions(&target_bin, perms);
-            }
-        }
+        atomic_copy_executable(&current_exe, &target_bin)
+            .map_err(|e| format!("Failed to install executable to ~/.local/bin/nekolog: {}", e))?;
     }
 
     // Install icon
@@ -393,5 +442,20 @@ mod tests {
         assert!(!is_newer_version("1.0.0", "1.0.0"));
         assert!(!is_newer_version("1.0.0", "1.0.1"));
         assert!(!is_newer_version("0.9.0", "1.0.0"));
+    }
+
+    #[test]
+    fn test_verify_elf_binary_rejects_bad_file() {
+        let tmp = std::env::temp_dir().join("nekolog_bad_update_test.bin");
+        let _ = fs::write(&tmp, b"not an elf");
+        assert!(verify_elf_binary(&tmp).is_err());
+        let _ = fs::remove_file(&tmp);
+
+        let fake_elf = std::env::temp_dir().join("nekolog_fake_elf_test.bin");
+        let mut buf = vec![0x7f, b'E', b'L', b'F'];
+        buf.resize(120_000, 0);
+        let _ = fs::write(&fake_elf, &buf);
+        assert!(verify_elf_binary(&fake_elf).is_ok());
+        let _ = fs::remove_file(&fake_elf);
     }
 }
