@@ -29,13 +29,6 @@
 - `CSV` (`nekolog_export.csv`)
 - `Markdown Analysis Report` (`nekolog_analysis_report.md`)
 
-## 🌐 Website & Interactive Sandbox
-
-A live cyberpunk landing page + **100% client-side Browser Log Analyzer** lives in [`docs/`](docs/index.html) and deploys via GitHub Pages (`.github/workflows/pages.yml`):
-- Live animated Sakura petals canvas & 4-theme switcher matching the app
-- Dynamic latest GitHub Release download button & copyable install command
-- Drag-and-drop / paste `.log` files for instant Health Score, filtering, and IPv4 extraction right in the browser
-
 ## 🎨 Visuals, Persistence & UX
 
 - 4 anime-cyber themes: **Sakura Cyberpunk**, **Tokyo Neon**, **Matcha Maid**, **Midnight Neko**.

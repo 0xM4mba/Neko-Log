@@ -72,7 +72,7 @@ jobs:
           files: |
             neko-log-${{ github.ref_name }}.AppImage
             neko-log-v1.AppImage
-          name: NekoLog ${{ github.ref_name }} — Persistent Config, Updater Patch & Interactive Website
+          name: NekoLog ${{ github.ref_name }} — Persistent Config, Updater Patch & Search Diagnostics
           body: |
             🌸 **NekoLog ${{ github.ref_name }} — Log Analyst & Auto-Updater Upgrade**
             
@@ -86,7 +86,6 @@ jobs:
             - **Aa Case-Sensitive Search & Regex Validation**: Toggle case-sensitive matching (`Aa`) and see instant `⚠ Invalid regex` diagnostics right in the HUD bar.
             - **📋 Copy Errors Only**: One-click button in Live Stream to copy all error/critical/fatal lines from your current filtered view.
             - **`nekolog --version` CLI flag**: Prints `NekoLog v3.2.0`.
-            - **🌐 Upgraded Interactive Website (`docs/`)**: Cyberpunk landing page with live Sakura canvas, dynamic GitHub Release downloader, 4-theme live switcher, and a **100% client-side Browser Log Analyzer Sandbox** (paste or drop any `.log` file!).
             
             ### 🚀 Download & Run:
             1. Download `neko-log-${{ github.ref_name }}.AppImage` below.
